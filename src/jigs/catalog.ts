@@ -16,7 +16,8 @@ import { activeMachine, cutDiameter, isBallNose, tabFitOf } from '@/plan';
 import type { Handle, Hinge, Id, Mm, PocketSleeve, ShelfPin, ShopProfile } from '@/model';
 import { INSERT_PLAY, INSERT_UNDER, type Caddy, type Dividers, type KnifeInsert, type SpiceInsert, caddyParts, caddyProblems, dividerParts, dividerProblems, insertCopies, insertFiles, insertObjects, insertPartLines, knifeParts, knifeProblems, knifeSlots, spiceLayout, spiceParts, spiceProblems } from './drawerInserts';
 import { type BladeTilt, type CarrierBoard, carrierNotes, carrierParts, carrierProblems } from './carrierBoard';
-import { type CarrierStop, buildCarrierStopObjects, carrierStopNotes, carrierStopProblems } from './carrierStop';
+import { carrierObjects } from './carrierPicture';
+import { type CarrierStop,buildCarrierStopObjects, carrierStopNotes, carrierStopProblems } from './carrierStop';
 import { type DowelJig,type HingeCupJig, type PullTemplate, type ShelfPinJig, buildDowelJig, buildHingeCupJig, buildPullTemplate, buildShelfPinJig, dowelJigProblems, hingeCupJigProblems, pullTemplateProblems, shelfPinJigProblems } from './drillJigs';
 import { buildInstallKitObjects } from './installKit';
 import { type PocketCover, buildPocketCover, coverSize, pocketCoverProblems } from './pocketCover';
@@ -510,7 +511,7 @@ export function jigItems(shop: ShopProfile): JigItem[] {
       // A panel 20" by 10", cut on all four edges; a horizontal toggle clamp of the common small size, its base 38 by 35 mm.
       defaults: { materialId: carrierStock?.id ?? '', along: 508, back: 254, turned: 'yes', tilt: 'right', clampBack: 60, holesAlong: 22, holesAcross: 25, reach: 95, handle: 70, baseWidth: 35, height: 64, pilot: 3.5 },
       problems: (v) => (tabStock(v.materialId) ? carrierProblems(carrierOf(v), tabStock(v.materialId)) : ["Choose the board's material."]),
-      build: (v, wasmUrl) => insertObjects(carrierPartsOf(v), wasmUrl),
+      build: (v, wasmUrl) => carrierObjects(carrierOf(v), carrierPartsOf(v)[0]!, wasmUrl),
       gcode: (v, _quantity, machineId) => insertFiles(carrierPartsOf(v), 'carrier-board', shop, machineId),
       notes: (v) => carrierNotes(carrierOf(v), tabStock(v.materialId), (v.tilt === 'left' ? 'left' : 'right') as BladeTilt, (mm) => bothUnits(mm, { ...DEFAULT_UNIT_PREFERENCES, ...shop.units }.sizes)),
       fileName: 'carrier-board.gcode',

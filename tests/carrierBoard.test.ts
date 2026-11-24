@@ -96,8 +96,12 @@ describe('the table saw carrier board', () => {
     const item = jigItems(shop).find((i) => i.id === 'carrier-board')!;
     expect([item.group, item.made, item.untested, item.single, item.problems(item.defaults)]).toEqual(['Jigs', 'cnc', true, true, []]);
     const objects = await item.build(item.defaults);
-    expect(objects).toHaveLength(1);
-    expect(objects[0]!.mesh.volume).toBeGreaterThan(0);
+    // The picture: the board with its holes, and the work, the stops, the clamps and their handles on it.
+    expect(objects.map((o) => o.name)).toEqual(['Carrier board', 'The work', 'Stops', 'Bolts and clamps', 'Clamp handles']);
+    for (const o of objects) expect(o.mesh.volume).toBeGreaterThan(0);
+    const t = shop.materialCatalog.find((m) => m.id === item.defaults.materialId)!.measuredThickness.mm;
+    expect(objects[0]!.mesh.volume).toBeCloseTo(788 * 564 * t - 20 * Math.PI * 1.75 ** 2 * 12, -3);
+    expect(objects[1]!.look!.opacity).toBeLessThan(1);
     const files = item.gcode!(item.defaults, 1, shop.activeMachineId);
     expect(files.length).toBeGreaterThan(0);
     const parser = new (loadGCodeTools().GCodeParser)();
