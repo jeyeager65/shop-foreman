@@ -19,6 +19,7 @@ import { type BladeTilt, type CarrierBoard, carrierNotes, carrierParts, carrierP
 import { carrierObjects } from './carrierPicture';
 import { type CarrierStop,buildCarrierStopObjects, carrierStopNotes, carrierStopProblems } from './carrierStop';
 import { type CrosscutSled, sledNotes, sledObjects, sledParts, sledProblems } from './crosscutSled';
+import { type SledRunner, buildSledRunnerObjects, sledRunnerNotes, sledRunnerProblems } from './sledRunner';
 import { type DowelJig,type HingeCupJig, type PullTemplate, type ShelfPinJig, buildDowelJig, buildHingeCupJig, buildPullTemplate, buildShelfPinJig, dowelJigProblems, hingeCupJigProblems, pullTemplateProblems, shelfPinJigProblems } from './drillJigs';
 import { buildInstallKitObjects } from './installKit';
 import { type PocketCover, buildPocketCover, coverSize, pocketCoverProblems } from './pocketCover';
@@ -521,6 +522,8 @@ export function jigItems(shop: ShopProfile): JigItem[] {
     fenceHeight: num(v, 'fenceHeight'),
   });
 
+  const sledRunnerOf = (v: JigValues): SledRunner => ({ slotWidth: num(v, 'slotWidth'), slotDepth: num(v, 'slotDepth'), fit: num(v, 'fit'), hole: num(v, 'hole'), spread: v.spread !== 'no' });
+
   const jigs: JigItem[] = [
     {
       id: 'crosscut-sled',
@@ -538,6 +541,26 @@ export function jigItems(shop: ShopProfile): JigItem[] {
       gcode: (v, _quantity, machineId) => insertFiles(sledParts(sledOf(v), String(v.materialId), tabStock(v.materialId)), 'crosscut-sled', shop, machineId),
       notes: (v) => sledNotes(sledOf(v), tabStock(v.materialId), (mm) => bothUnits(mm, { ...DEFAULT_UNIT_PREFERENCES, ...shop.units }.sizes)),
       fileName: 'crosscut-sled.gcode',
+    },
+    {
+      id: 'sled-runner',
+      name: 'Crosscut sled runner',
+      group: 'Jigs',
+      made: 'print',
+      about: "A length of the bar that the crosscut sled slides on: it sits in a dado in the sled's underside and runs in the table saw's mitre slot. Printed in short lengths laid end to end, each held by two screws, with a slit and a screw in the middle to take up play.",
+      untested: true,
+      fields: [
+        { key: 'slotWidth', label: "Mitre slot's width", kind: 'mm', hint: "As typed on the sled's page: its dado is that wide." },
+        { key: 'slotDepth', label: "Mitre slot's depth", kind: 'mm' },
+        { key: 'fit', label: 'Narrower than the slot by', kind: 'mm', hint: 'Where it slides in the saw. Tune me: print one length and try it.' },
+        { key: 'hole', label: 'Screw holes', kind: 'mm', hint: 'For the two countersunk screws that hold it: 4.5 mm for a #8.' },
+        { key: 'spread', label: 'A slit and a screw to widen it', kind: 'choice', choices: yesNo },
+      ],
+      defaults: { slotWidth: 19.05, slotDepth: 9.525, fit: 0.15, hole: 4.5, spread: 'yes' },
+      problems: (v) => sledRunnerProblems(sledRunnerOf(v)),
+      build: (v, wasmUrl) => buildSledRunnerObjects(sledRunnerOf(v), wasmUrl),
+      notes: (v) => sledRunnerNotes(sledRunnerOf(v), (mm) => bothUnits(mm, { ...DEFAULT_UNIT_PREFERENCES, ...shop.units }.cnc)),
+      fileName: 'sled-runner.3mf',
     },
     {
       id: 'carrier-board',

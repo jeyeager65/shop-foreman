@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { loadGCodeTools } from '@/gcode/gcodeTools';
 import { jigItems } from '@/jigs/catalog';
 import { type CrosscutSled, SLED, SLED_RUNNER, sledLayout, sledNotes, sledParts, sledProblems, sledRunnerHeight } from '@/jigs/crosscutSled';
+import { RUNNER_PRINT, type SledRunner, buildSledRunner, runnerHeight, sledRunnerProblems } from '@/jigs/sledRunner';
 import { createStarterShopProfile } from '@/libraries';
 
 /** The table saw crosscut sled: a base on runners with a fence that is set square by a test cut. */
@@ -80,6 +81,30 @@ describe('the table saw crosscut sled', () => {
     expect(sledProblems({ ...sled, capacity: 50 }, t)[0]).toMatch(/must cut 100 mm at least/);
     expect(sledProblems({ ...sled, fenceHeight: 40 }, t)[0]).toMatch(/must stand 50 mm at least/);
     expect(sledProblems({ ...sled, slotDepth: 0 }, t)).toEqual(['Every size must be more than 0.']);
+  });
+
+  it('has printed runners: lengths that fill the dado and slide in the slot, with the sled\'s screw spacing', async () => {
+    const runner: SledRunner = { slotWidth: 19, slotDepth: 9.5, fit: 0.2, hole: 4.5, spread: true };
+    expect(sledRunnerProblems(runner)).toEqual([]);
+    expect(runnerHeight(runner)).toBe(sledRunnerHeight(sled));
+    const mesh = await buildSledRunner(runner);
+    const at = (k: number) => Array.from(mesh.positions).filter((_, n) => n % 3 === k);
+    const span = (k: number) => [Math.min(...at(k)), Math.max(...at(k))].map((v) => Math.round(v * 100) / 100);
+    expect([span(0), span(1), span(2)]).toEqual([[0, 19], [0, 160], [0, 11.5]]);
+    // Above its dado's 3 mm it is narrower by the fit, half each side.
+    const high = Array.from(mesh.positions).filter((_, n) => n % 3 === 0 && mesh.positions[n + 2]! > 5);
+    expect([Math.min(...high), Math.max(...high)].map((v) => Math.round(v * 100) / 100)).toEqual([0.1, 18.9]);
+    // Without the slit and its hole there is more of it.
+    const plain = await buildSledRunner({ ...runner, spread: false });
+    expect(plain.volume - mesh.volume).toBeGreaterThan(1 * 50 * 11.5 * 0.9);
+    expect(plain.volume).toBeLessThan(19 * 160 * 11.5);
+    expect(sledRunnerProblems({ ...runner, fit: 2 })[0]).toMatch(/loose runner/);
+    expect(sledRunnerProblems({ ...runner, hole: 12 })[0]).toMatch(/too big for a runner/);
+    const item = jigItems(createStarterShopProfile()).find((i) => i.id === 'sled-runner')!;
+    expect([item.made, item.untested, item.problems(item.defaults)]).toEqual(['print', true, []]);
+    expect((await item.build(item.defaults))[0]!.print).toEqual(RUNNER_PRINT);
+    expect(item.notes!(item.defaults)).toHaveLength(5);
+    expect(item.notes!({ ...item.defaults, spread: 'no' })).toHaveLength(4);
   });
 
   it('is on the Jigs page: its picture, its notes, and G-code that parses with one change of bit', async () => {
