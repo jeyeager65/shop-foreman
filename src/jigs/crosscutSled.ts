@@ -13,6 +13,9 @@
  *
  * No hole is near the blade's line. The fence and the rail are each two layers glued face to face.
  *
+ * It may have a replaceable strip let into its upper face along the blade's line (`KERF_STRIP`); the base is then
+ * cut on both faces.
+ *
  * Seen from above, as the sled is used: x runs across the saw from the base's left edge, y from the edge nearest
  * the operator (the fence's) toward the far edge, which meets the blade first. The base is cut underside up, so
  * its features are in that face's own view: x counted from the other edge. Every size not measured from the saw is
@@ -42,6 +45,25 @@ export const SLED = {
   kerf: 3.2,
 };
 
+/**
+ * The kerf strip: a strip of thin stock let into the base's upper face along the blade's line, between the fence
+ * and the rail, and screwed down. The blade cuts its kerf in the strip, which then backs the cut with no gap; when
+ * the kerf is worn wide, or for a cut with the blade tilted, another strip goes in.
+ */
+export const KERF_STRIP = {
+  width: 80,
+  /** How much smaller than its recess the strip is, in all, and the corner clipped off it where the bit leaves the recess round. */
+  play: 0.4,
+  clip: 4,
+  /** Its screws: this far each side of the blade's line, no further apart than this along it, this far in from its ends. */
+  screwsOut: 28,
+  screwsApart: 120,
+  screwsFromEnd: 25,
+  hole: 4.5,
+  /** The least base left under the recess. */
+  under: 9,
+};
+
 /** The runners: lengths that fit a printer's bed, each held by two screws from below into pilot holes in its dado. */
 export const SLED_RUNNER = {
   /** How deep a runner sits in the base, and how far it stays off the bottom of the saw's slot. */
@@ -67,6 +89,8 @@ export interface CrosscutSled {
   toRight: Mm;
   /** How high the fence and the rail stand above the base. */
   fenceHeight: Mm;
+  /** A replaceable strip along the blade's line, of stock this thick: the base is then cut on both faces. */
+  kerfStrip?: { materialId: Id; thickness: Mm };
 }
 
 /** A screw through the base, seen from above. `slot`: its hole is a slot along y, for the fence to be set. */
@@ -91,6 +115,8 @@ export interface SledLayout {
   /** The runners' pieces, each from this y, and their pilot holes' y. */
   pieces: Mm[];
   pilots: Mm[];
+  /** The kerf strip's recess, where there is one, and its screws. */
+  strip?: { x0: Mm; x1: Mm; y0: Mm; y1: Mm; screws: Point[] };
 }
 
 /** Where the screws stand across a fence: from end to end, none near the blade. */
@@ -116,6 +142,15 @@ export function sledLayout(s: CrosscutSled, thickness: Mm): SledLayout {
   const count = Math.max(1, Math.floor(depth / SLED_RUNNER.piece));
   const first = (depth - count * SLED_RUNNER.piece) / 2;
   const pieces = Array.from({ length: count }, (_, i) => first + i * SLED_RUNNER.piece);
+  const room = rail.from - fence.to - 2 * KERF_STRIP.screwsFromEnd;
+  const along = Math.max(1, Math.ceil(room / KERF_STRIP.screwsApart));
+  const strip = s.kerfStrip && {
+    x0: blade - KERF_STRIP.width / 2,
+    x1: blade + KERF_STRIP.width / 2,
+    y0: fence.to,
+    y1: rail.from,
+    screws: Array.from({ length: along + 1 }, (_, i) => fence.to + KERF_STRIP.screwsFromEnd + (room * i) / along).flatMap((y) => [-1, 1].map((side) => ({ x: blade + side * KERF_STRIP.screwsOut, y }))),
+  };
   return {
     width,
     depth,
@@ -126,6 +161,7 @@ export function sledLayout(s: CrosscutSled, thickness: Mm): SledLayout {
     screws,
     pieces,
     pilots: pieces.flatMap((y) => SLED_RUNNER.screws.map((at) => y + at)),
+    ...(strip ? { strip } : {}),
   };
 }
 
@@ -145,6 +181,11 @@ export function sledProblems(s: CrosscutSled, thickness: Mm): string[] {
   if (Math.min(s.toLeft, s.toRight) < 30) found.push('A mitre slot that near the blade leaves no room for the kerf beside its runner: measure from the blade to the near edge of each slot.');
   if (s.fenceHeight < 50) found.push('The fence must stand 50 mm at least: the blade cuts a notch in it as high as the work.');
   if (s.slotDepth < 4) found.push('The mitre slots are too shallow for a runner.');
+  if (s.kerfStrip) {
+    if (!(s.kerfStrip.thickness > 0)) found.push("Choose the kerf strip's material.");
+    else if (thickness - s.kerfStrip.thickness < KERF_STRIP.under) found.push(`The kerf strip is too thick for this base: it must leave ${KERF_STRIP.under} mm under it.`);
+    if (Math.min(s.toLeft, s.toRight) < KERF_STRIP.width / 2 + 5) found.push("The kerf strip would reach over a runner's dado: a mitre slot is too near the blade for it.");
+  }
   return found;
 }
 
@@ -185,6 +226,13 @@ export function sledParts(s: CrosscutSled, materialId: Id, thickness: Mm): Part[
       features.push({ id: `screw-seat-${i + 1}`, kind: 'hole', face: 'A', center: at, diameter: head, depth: headDeep }, { id: `screw-${i + 1}`, kind: 'hole', face: 'A', center: at, diameter: clear, depth: thickness });
     }
   });
+  if (l.strip && s.kerfStrip) {
+    // The upper face is the other one: the same frame, seen through the base.
+    const r = l.strip;
+    const strip = s.kerfStrip;
+    features.push({ id: 'dado-kerf-strip', kind: 'dado', face: 'B', outline: rect(under(r.x1), r.y0, under(r.x0), r.y1), depth: strip.thickness });
+    r.screws.forEach((p, i) => features.push({ id: `kerf-strip-pilot-${i + 1}`, kind: 'hole', face: 'B', center: { x: under(p.x), y: p.y }, diameter: SLED_RUNNER.pilot, depth: Math.min(strip.thickness + SLED_RUNNER.pilotDeep, thickness - 2) }));
+  }
   return [
     {
       id: `${OWNER}/base`,
@@ -200,6 +248,48 @@ export function sledParts(s: CrosscutSled, materialId: Id, thickness: Mm): Part[
   ];
 }
 
+/** The kerf strip's size: its recess's, less a little play. */
+export function kerfStripSize(s: CrosscutSled, thickness: Mm): { width: Mm; length: Mm } | undefined {
+  const r = sledLayout(s, thickness).strip;
+  return r && { width: r.x1 - r.x0 - KERF_STRIP.play, length: r.y1 - r.y0 - KERF_STRIP.play };
+}
+
+/**
+ * `count` kerf strips: each a strip with its corners clipped and a hole for each screw, countersunk by hand. A
+ * strip lies either way round, so it is drawn as seen from above.
+ */
+export function kerfStripParts(s: CrosscutSled, thickness: Mm, count: number): Part[] {
+  const l = sledLayout(s, thickness);
+  const size = kerfStripSize(s, thickness);
+  const strip = s.kerfStrip;
+  if (!l.strip || !size || !strip) return [];
+  const { width, length } = size;
+  const c = KERF_STRIP.clip;
+  const outline: Point[] = [
+    { x: c, y: 0 },
+    { x: width - c, y: 0 },
+    { x: width, y: c },
+    { x: width, y: length - c },
+    { x: width - c, y: length },
+    { x: c, y: length },
+    { x: 0, y: length - c },
+    { x: 0, y: c },
+  ];
+  const [dx, dy] = [l.strip.x0 + KERF_STRIP.play / 2, l.strip.y0 + KERF_STRIP.play / 2];
+  const holes: Feature[] = l.strip.screws.map((p, i) => ({ id: `screw-${i + 1}`, kind: 'hole', face: 'A', center: { x: p.x - dx, y: p.y - dy }, diameter: KERF_STRIP.hole, depth: strip.thickness }));
+  return Array.from({ length: Math.max(1, Math.floor(count) || 1) }, (_, n) => ({
+    id: `${OWNER}/kerf-strip-${n + 1}`,
+    designObjectId: OWNER,
+    name: `Kerf strip ${n + 1}`,
+    materialId: strip.materialId,
+    size: { width, height: length, thickness: strip.thickness },
+    features: [{ id: 'cutout', kind: 'cutout', face: 'A', outline }, ...holes],
+    role: 'pullOut',
+    shaped: true,
+    placement: { origin: [0, thickness, 0], xAxis: RIGHT, yAxis: BACK },
+  }));
+}
+
 /** The sled in words, for its page. `len` writes a length in the shop's units. */
 export function sledNotes(s: CrosscutSled, thickness: Mm, len: (mm: Mm) => string): string[] {
   const l = sledLayout(s, thickness);
@@ -212,12 +302,18 @@ export function sledNotes(s: CrosscutSled, thickness: Mm, len: (mm: Mm) => strin
     `Glue up the fence and the rail first, their bottom edges level. Screw the rail on from below with pan head screws and washers (#10: the holes are ${len(SLED.screw.clear)}), drilling a pilot for each into the rail's edge; it only holds the two halves of the base together. Screw the fence on the same way by its round hole and by the slot at its other end only, snug.`,
     'With the blade down, set the sled on the saw with its runners in the slots. Start the saw, raise the blade through the base, and push the sled forward until the blade has cut through the fence to a little over the height of the work. That kerf is the sled\'s cut line.',
     'Square the fence by the five-cut test: take a scrap about a foot square, cut one edge, turn that edge to the fence and cut the next, and so round all four; then cut a strip off the first edge again. Measure the strip\'s width at its two ends. The difference is four times the fence\'s error over that length: loosen the slot\'s screw, tap that end of the fence by a quarter of the difference over the same length, tighten, and cut again. When the strip is the same at both ends, drive the screws in the other slots, and one more through the base beside the last slot to pin it.',
+    ...(l.strip && s.kerfStrip
+      ? [
+          `The kerf strip: ${len(l.strip.x1 - l.strip.x0 - KERF_STRIP.play)} by ${len(l.strip.y1 - l.strip.y0 - KERF_STRIP.play)}, ${len(s.kerfStrip.thickness)} thick, in a recess in the base's upper face between the fence and the rail, so the base is cut on both faces: the CNC's files have a second setup, turned over on pins. Countersink the strip's ${l.strip.screws.length} holes by hand and screw it down with short countersunk screws, their heads below its face; they are ${len(KERF_STRIP.screwsOut)} from the blade's line. Fit a strip before the blade is raised through the base. Keep one for each angle the blade is tilted to, and change it when its kerf is worn wide.`,
+        ]
+      : []),
     `The fence must stand above the blade where it comes through: keep ${len(30)} of fence over the cut, and lower the blade to just over the work. Mark where the blade leaves the back of the fence and keep hands away from it; a block glued over that place is better (not yet part of this sled).`,
   ];
 }
 
 const RUNNER_COLOR = 0x3f6fb5;
 const FENCE_COLOR = 0xc79a5b;
+const STRIP_COLOR = 0x7a5a3a;
 
 /** The sled's picture, as it stands on the saw: the base with its kerf, the fence and the rail on it, the runners under it. */
 export async function sledObjects(s: CrosscutSled, thickness: Mm, wasmUrl?: string): Promise<PrintObject[]> {
@@ -234,7 +330,8 @@ export async function sledObjects(s: CrosscutSled, thickness: Mm, wasmUrl?: stri
   const kerfHigh = thickness + Math.min(s.fenceHeight - 30, 45);
   const kerf = box(l.blade - SLED.kerf / 2, -1, -1, [SLED.kerf, l.depth + 2, kerfHigh + 1]);
   const dados = l.runners.map((x) => box(x - s.slotWidth / 2, -1, -1, [s.slotWidth, l.depth + 2, SLED_RUNNER.dado + 1]));
-  const base = keep(box(0, 0, 0, [l.width, l.depth, thickness]).subtract(keep(Manifold.union([kerf, ...dados]))));
+  const recess = l.strip && s.kerfStrip ? [box(l.strip.x0, l.strip.y0, thickness - s.kerfStrip.thickness, [l.strip.x1 - l.strip.x0, l.strip.y1 - l.strip.y0, s.kerfStrip.thickness + 1])] : [];
+  const base = keep(box(0, 0, 0, [l.width, l.depth, thickness]).subtract(keep(Manifold.union([kerf, ...dados, ...recess]))));
   const uprights = keep(
     keep(Manifold.union([box(0, l.fence.from, thickness, [l.width, l.fence.to - l.fence.from, s.fenceHeight]), box(0, l.rail.from, thickness, [l.width, l.rail.to - l.rail.from, s.fenceHeight])])).subtract(kerf),
   );
@@ -244,6 +341,11 @@ export async function sledObjects(s: CrosscutSled, thickness: Mm, wasmUrl?: stri
     { name: 'Fence and far rail', mesh: meshOf(uprights), placements: [{ x: 0, y: 0 }], look: { color: FENCE_COLOR } },
     { name: 'Runners', mesh: meshOf(runners), placements: [{ x: 0, y: 0 }], look: { color: RUNNER_COLOR } },
   ];
+  if (l.strip && s.kerfStrip) {
+    const p = KERF_STRIP.play / 2;
+    const strip = keep(box(l.strip.x0 + p, l.strip.y0 + p, thickness - s.kerfStrip.thickness, [l.strip.x1 - l.strip.x0 - 2 * p, l.strip.y1 - l.strip.y0 - 2 * p, s.kerfStrip.thickness]).subtract(kerf));
+    objects.push({ name: 'Kerf strip', mesh: meshOf(strip), placements: [{ x: 0, y: 0 }], look: { color: STRIP_COLOR } });
+  }
   for (const solid of made) solid.delete();
   return objects;
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { loadGCodeTools } from '@/gcode/gcodeTools';
 import { jigItems } from '@/jigs/catalog';
-import { type CrosscutSled, SLED, SLED_RUNNER, sledLayout, sledNotes, sledParts, sledProblems, sledRunnerHeight } from '@/jigs/crosscutSled';
+import { type CrosscutSled, KERF_STRIP, SLED, SLED_RUNNER, kerfStripParts, kerfStripSize, sledLayout, sledNotes, sledParts, sledProblems, sledRunnerHeight } from '@/jigs/crosscutSled';
 import { RUNNER_PRINT, type SledRunner, buildSledRunner, runnerHeight, sledRunnerProblems } from '@/jigs/sledRunner';
 import { createStarterShopProfile } from '@/libraries';
 
@@ -106,6 +106,53 @@ describe('the table saw crosscut sled', () => {
     expect(item.notes!(item.defaults)).toHaveLength(5);
     expect(item.notes!({ ...item.defaults, spread: 'no' })).toHaveLength(4);
   });
+
+  it('may have a kerf strip: a recess in the upper face along the blade, between the fence and the rail, and strips to fit it', () => {
+    const with_ = { ...sled, kerfStrip: { materialId: 'thin', thickness: 5.5 } };
+    const k = sledLayout(with_, t).strip!;
+    expect([k.x0, k.x1, k.y0, k.y1]).toEqual([260, 340, 46, 396]);
+    // Its screws: 28 each side of the blade, 25 in from its ends and no more than 120 apart.
+    expect(k.screws.map((p) => [p.x, p.y])).toEqual([[272, 71], [328, 71], [272, 171], [328, 171], [272, 271], [328, 271], [272, 371], [328, 371]]);
+    expect(sledLayout(sled, t).strip).toBeUndefined();
+    const [withStrip] = sledParts(with_, 'm', t);
+    const onTop = withStrip!.features.filter((f) => f.face === 'B');
+    // The recess and a pilot hole for each screw are in the other face; everything else stays in the underside.
+    expect(onTop.map((f) => f.kind)).toEqual(['dado', ...Array(8).fill('hole')]);
+    const recess = onTop[0] as { outline: { x: number; y: number }[]; depth: number };
+    expect([Math.min(...recess.outline.map((p) => p.x)), Math.max(...recess.outline.map((p) => p.x)), recess.depth]).toEqual([260, 340, 5.5]);
+    expect(withStrip!.features.filter((f) => f.face !== 'B')).toEqual(base!.features);
+    expect(kerfStripSize(with_, t)).toEqual({ width: 79.6, length: 349.6 });
+    const strips = kerfStripParts(with_, t, 3);
+    expect(strips.map((p) => [p.name, p.materialId, p.size.width, p.size.height, p.size.thickness])).toEqual([1, 2, 3].map((n) => [`Kerf strip ${n}`, 'thin', 79.6, 349.6, 5.5]));
+    // Its corners are clipped, and its holes are over the base's pilots: 28 each side of its middle.
+    const cutout = strips[0]!.features[0] as { outline: unknown[] };
+    expect(cutout.outline).toHaveLength(8);
+    const holes = strips[0]!.features.flatMap((f) => (f.kind === 'hole' ? [f] : []));
+    expect(holes.slice(0, 2).map((h) => [Math.round(h.center.x * 10) / 10, Math.round(h.center.y * 10) / 10, h.diameter, h.depth])).toEqual([[11.8, 24.8, KERF_STRIP.hole, 5.5], [67.8, 24.8, KERF_STRIP.hole, 5.5]]);
+    expect(kerfStripParts(sled, t, 3)).toEqual([]);
+    expect(sledProblems({ ...sled, kerfStrip: { materialId: 'thick', thickness: 12 } }, t)[0]).toMatch(/too thick for this base/);
+    expect(sledProblems({ ...sled, toLeft: 40, kerfStrip: { materialId: 'thin', thickness: 5.5 } }, t)[0]).toMatch(/reach over a runner's dado/);
+    expect(sledNotes(with_, t, (mm) => `${mm} mm`).join(' ')).toMatch(/The kerf strip: 79.6 mm by 349.6 mm, 5.5 mm thick.*second setup, turned over on pins/);
+  });
+
+  it('with a kerf strip its base is cut on both faces, turned over on pins, and the strips on a blank of their own', async () => {
+    const shop = createStarterShopProfile();
+    const item = jigItems(shop).find((i) => i.id === 'crosscut-sled')!;
+    const values = { ...item.defaults, kerfStrip: 'yes' };
+    expect(item.problems(values)).toEqual([]);
+    expect((await item.build(values)).map((o) => o.name)).toEqual(['Sled base', 'Fence and far rail', 'Runners', 'Kerf strip']);
+    const files = item.gcode!(values, 1, shop.activeMachineId);
+    expect(files).toHaveLength(3);
+    const parser = new (loadGCodeTools().GCodeParser)();
+    for (const f of files) await parser.parseString(f.text!);
+    expect(parser.events.filter((e) => e.kind === 'alarm')).toEqual([]);
+    expect(files[0]!.text).toMatch(/Registration holes/);
+    expect(files[0]!.text).toMatch(/Flip the sheet left to right onto the pins/);
+    // The recess is cut first, from the upper face; the base is cut out from its underside, in the second setup.
+    expect(files[0]!.text).not.toMatch(/cutout/);
+    expect(files[1]!.text).toMatch(/Case: cutout/);
+    expect(files[2]!.note).toMatch(/3 parts on a blank/);
+  }, 120000);
 
   it('is on the Jigs page: its picture, its notes, and G-code that parses with one change of bit', async () => {
     const shop = createStarterShopProfile();
