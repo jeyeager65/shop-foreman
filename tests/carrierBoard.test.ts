@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { loadGCodeTools } from '@/gcode/gcodeTools';
 import { CARRIER, type CarrierBoard, carrierLead, carrierNotes, carrierParts, carrierPilotDepth, carrierProblems, carrierSetups, carrierSize } from '@/jigs/carrierBoard';
+import { CARRIER_STOP, CARRIER_STOP_PRINT, buildCarrierStop, carrierStopProblems, carrierStopScrewLine } from '@/jigs/carrierStop';
 import { jigItems } from '@/jigs/catalog';
 import { createStarterShopProfile } from '@/libraries';
 
@@ -65,6 +66,29 @@ describe('the table saw carrier board', () => {
     expect(carrierNotes(board, 18, 'right', len).join(' ')).toMatch(/upper face of the work comes out the smaller.*goes face up/);
     expect(carrierNotes(board, 18, 'left', len).join(' ')).toMatch(/upper face of the work comes out the larger.*goes face down/);
     expect(carrierNotes(board, 18, 'right', len)[0]).toBe('The board is 788 mm long and 564 mm wide as the CNC cuts it, 6 mm over at its cut edge. It carries work 508 mm along the cut and 254 mm back from it, or 254 mm along the cut and 508 mm back from it.');
+  });
+
+  it('has a printed stop: a block with a bolt through it in a nut held by its flats, over two of the board\'s holes', async () => {
+    const stop = { bolt: 6, nutFlats: 10, nutThickness: 5, hole: 5.2 };
+    expect(carrierStopProblems(stop)).toEqual([]);
+    // Its screws are 10 behind its front face, which stands 12 behind the work: over the board's holes, 22 behind it.
+    expect(carrierStopScrewLine() + CARRIER_STOP.gap).toBe(CARRIER.stop.behind);
+    const mesh = await buildCarrierStop(stop);
+    const at = (k: number) => Array.from(mesh.positions).filter((_, n) => n % 3 === k);
+    expect([0, 1, 2].map((k) => [Math.min(...at(k)), Math.max(...at(k))])).toEqual([[0, 44], [0, 30], [0, 20]]);
+    // Less than the whole block by the two screw holes, the bolt's bore and the nut's slot, about.
+    const whole = 44 * 30 * 20;
+    const holes = 2 * Math.PI * 2.6 ** 2 * 20 + Math.PI * 3.2 ** 2 * 30 + 10.4 * 5.4 * (20 - (8 - 10 / Math.sqrt(3) - 0.4));
+    expect(mesh.volume).toBeGreaterThan(whole - holes - 5);
+    expect(mesh.volume).toBeLessThan(whole - holes + 250);
+    expect(carrierStopProblems({ ...stop, nutFlats: 14 })[0]).toMatch(/too big for the block/);
+    expect(carrierStopProblems({ ...stop, nutFlats: 5 })).toEqual(["The nut must be wider across its flats than the bolt's diameter."]);
+    expect(carrierStopProblems({ ...stop, hole: 0 })).toEqual(['Every size must be more than 0.']);
+    const item = jigItems(createStarterShopProfile()).find((i) => i.id === 'carrier-stop')!;
+    expect([item.made, item.untested, item.problems(item.defaults)]).toEqual(['print', true, []]);
+    const [object] = await item.build(item.defaults);
+    expect(object!.print).toEqual(CARRIER_STOP_PRINT);
+    expect(item.notes!(item.defaults)[0]).toMatch(/^Print two\./);
   });
 
   it('is on the Jigs page, and its G-code parses on the starter machine', async () => {

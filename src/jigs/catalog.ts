@@ -16,6 +16,7 @@ import { activeMachine, cutDiameter, isBallNose, tabFitOf } from '@/plan';
 import type { Handle, Hinge, Id, Mm, PocketSleeve, ShelfPin, ShopProfile } from '@/model';
 import { INSERT_PLAY, INSERT_UNDER, type Caddy, type Dividers, type KnifeInsert, type SpiceInsert, caddyParts, caddyProblems, dividerParts, dividerProblems, insertCopies, insertFiles, insertObjects, insertPartLines, knifeParts, knifeProblems, knifeSlots, spiceLayout, spiceParts, spiceProblems } from './drawerInserts';
 import { type BladeTilt, type CarrierBoard, carrierNotes, carrierParts, carrierProblems } from './carrierBoard';
+import { type CarrierStop, buildCarrierStopObjects, carrierStopNotes, carrierStopProblems } from './carrierStop';
 import { type DowelJig,type HingeCupJig, type PullTemplate, type ShelfPinJig, buildDowelJig, buildHingeCupJig, buildPullTemplate, buildShelfPinJig, dowelJigProblems, hingeCupJigProblems, pullTemplateProblems, shelfPinJigProblems } from './drillJigs';
 import { buildInstallKitObjects } from './installKit';
 import { type PocketCover, buildPocketCover, coverSize, pocketCoverProblems } from './pocketCover';
@@ -492,7 +493,8 @@ export function jigItems(shop: ShopProfile): JigItem[] {
     clampBack: num(v, 'clampBack'),
     pilot: num(v, 'pilot'),
   });
-  const carrierPartsOf = (v: JigValues) => carrierParts(carrierOf(v), String(v.materialId), tabStock(v.materialId));
+  const carrierStopOf = (v: JigValues): CarrierStop => ({ bolt: num(v, 'bolt'), nutFlats: num(v, 'nutFlats'), nutThickness: num(v, 'nutThickness'), hole: num(v, 'hole') });
+  const carrierPartsOf =(v: JigValues) => carrierParts(carrierOf(v), String(v.materialId), tabStock(v.materialId));
   const carrierStock = shop.materialCatalog.find((m) => m.groupId === 'plywood' && m.measuredThickness.mm > 15) ?? shop.materialCatalog.find((m) => stock.some((s) => s.value === m.id));
 
   const jigs: JigItem[] = [
@@ -512,6 +514,25 @@ export function jigItems(shop: ShopProfile): JigItem[] {
       gcode: (v, _quantity, machineId) => insertFiles(carrierPartsOf(v), 'carrier-board', shop, machineId),
       notes: (v) => carrierNotes(carrierOf(v), tabStock(v.materialId), (v.tilt === 'left' ? 'left' : 'right') as BladeTilt, (mm) => bothUnits(mm, { ...DEFAULT_UNIT_PREFERENCES, ...shop.units }.sizes)),
       fileName: 'carrier-board.gcode',
+    },
+    {
+      id: 'carrier-stop',
+      name: 'Carrier board stop',
+      group: 'Jigs',
+      made: 'print',
+      about: "A block that is screwed to the table saw carrier board behind the work, with a bolt through it. The work rests against the bolt's head, and a turn of the bolt moves it a thread's pitch toward the cut: 1 mm for an M6. Print two: both turned alike move the cut, one alone changes its angle.",
+      untested: true,
+      fields: [
+        { key: 'bolt', label: 'Bolt', kind: 'mm', hint: 'Its diameter: 6 mm for an M6, 6.35 mm for a 1/4"-20.' },
+        { key: 'nutFlats', label: 'Nut, across its flats', kind: 'mm', hint: '10 mm for an M6, 11.1 mm for a 1/4"-20.' },
+        { key: 'nutThickness', label: "Nut's thickness", kind: 'mm' },
+        { key: 'hole', label: 'Screw holes', kind: 'mm', hint: 'Loose on the two wood screws that hold it down: 5.2 mm for a #10.' },
+      ],
+      defaults: { bolt: 6, nutFlats: 10, nutThickness: 5, hole: 5.2 },
+      problems: (v) => carrierStopProblems(carrierStopOf(v)),
+      build: (v, wasmUrl) => buildCarrierStopObjects(carrierStopOf(v), wasmUrl),
+      notes: (v) => carrierStopNotes(carrierStopOf(v), (mm) => bothUnits(mm, { ...DEFAULT_UNIT_PREFERENCES, ...shop.units }.cnc)),
+      fileName: 'carrier-board-stop.3mf',
     },
     {
       id: 'pocket-guide',
