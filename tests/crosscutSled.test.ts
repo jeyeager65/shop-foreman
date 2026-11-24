@@ -1,0 +1,110 @@
+import { describe, expect, it } from 'vitest';
+import { loadGCodeTools } from '@/gcode/gcodeTools';
+import { jigItems } from '@/jigs/catalog';
+import { type CrosscutSled, SLED, SLED_RUNNER, sledLayout, sledNotes, sledParts, sledProblems, sledRunnerHeight } from '@/jigs/crosscutSled';
+import { createStarterShopProfile } from '@/libraries';
+
+/** The table saw crosscut sled: a base on runners with a fence that is set square by a test cut. */
+describe('the table saw crosscut sled', () => {
+  const sled: CrosscutSled = { capacity: 350, leftOf: 300, rightOf: 300, slotWidth: 19, slotDepth: 9.5, toLeft: 108, toRight: 133, fenceHeight: 76 };
+  const t = 18;
+  const l = sledLayout(sled, t);
+  const [base] = sledParts(sled, 'm', t);
+  const features = base!.features;
+
+  it('is as deep as what it cuts, a fence and a rail of two layers, and their distance in from its edges', () => {
+    expect([l.width, l.depth, l.blade]).toEqual([600, 10 + 36 + 350 + 36 + 10, 300]);
+    expect([l.fence, l.rail]).toEqual([{ from: 10, to: 46 }, { from: 396, to: 432 }]);
+    expect([base!.size.width, base!.size.height, base!.size.thickness]).toEqual([600, 442, 18]);
+    // The CNC cuts the base only.
+    expect(sledParts(sled, 'm', t)).toHaveLength(1);
+  });
+
+  it('has a dado for each runner where the saw\'s slots are, drawn in the underside\'s own view', () => {
+    // From above: the left slot's middle 108 + 9.5 left of the blade, the right one's 133 + 9.5 right of it.
+    expect(l.runners).toEqual([182.5, 442.5]);
+    const dados = features.flatMap((f) => (f.kind === 'dado' && f.id.startsWith('dado-runner') ? [f] : []));
+    const spans = dados.map((d) => [Math.min(...d.outline.map((p) => p.x)), Math.max(...d.outline.map((p) => p.x)), Math.min(...d.outline.map((p) => p.y)), Math.max(...d.outline.map((p) => p.y)), d.depth]);
+    // Underside up, x is counted from the other edge: the left runner is at 600 - 182.5; each runs out through both ends.
+    expect(spans).toEqual([
+      [408, 427, 0, 442, 3],
+      [148, 167, 0, 442, 3],
+    ]);
+    // Two pieces of runner in each, centred, with two pilot holes a piece in the dado's floor.
+    expect(l.pieces).toEqual([61, 221]);
+    expect(l.pilots).toEqual([101, 181, 261, 341]);
+    const pilots = features.flatMap((f) => (f.kind === 'hole' && f.id.startsWith('runner-pilot') ? [f] : []));
+    expect(pilots).toHaveLength(8);
+    expect(pilots.every((p) => p.diameter === SLED_RUNNER.pilot && p.depth === 12 && (p.center.x === 417.5 || p.center.x === 157.5))).toBe(true);
+    // A runner fills its dado and the saw's slot, less a little under it.
+    expect(sledRunnerHeight(sled)).toBe(3 + 9.5 - 1);
+  });
+
+  it('pivots its fence on one screw and has the rest in slots, with no screw near the blade', () => {
+    const fence = l.screws.filter((s) => s.y < 100);
+    const rail = l.screws.filter((s) => s.y > 100);
+    expect(fence.map((s) => [Math.round(s.x), s.slot])).toEqual([[40, true], [170, true], [430, true], [560, false]]);
+    expect(rail.map((s) => [Math.round(s.x), s.slot])).toEqual([[40, false], [170, false], [430, false], [560, false]]);
+    expect(l.screws.every((s) => Math.abs(s.x - l.blade) >= SLED.clearOfBlade)).toBe(true);
+    // Both lines are along the middles of the fence and the rail: square to the runners' dados.
+    expect([...new Set(fence.map((s) => s.y))]).toEqual([28]);
+    expect([...new Set(rail.map((s) => s.y))]).toEqual([414]);
+    // A slot is an opening through the base, 8 longer than it is wide, in a seat for the screw's head; a round hole has a round seat.
+    const slots = features.flatMap((f) => (f.kind === 'cutout' && f.inside ? [f] : []));
+    expect(slots).toHaveLength(3);
+    const size = (outline: { x: number; y: number }[]) => [Math.max(...outline.map((p) => p.x)) - Math.min(...outline.map((p) => p.x)), Math.max(...outline.map((p) => p.y)) - Math.min(...outline.map((p) => p.y))].map((v) => Math.round(v * 10) / 10);
+    expect(size(slots[0]!.outline)).toEqual([6.6, 14.6]);
+    const seats = features.flatMap((f) => (f.kind === 'dado' && f.id.startsWith('dado-fence-slot-seat') ? [f] : []));
+    expect(seats.map((s) => [...size(s.outline), s.depth])).toEqual([[13, 21, 4.5], [13, 21, 4.5], [13, 21, 4.5]]);
+    const round = features.flatMap((f) => (f.kind === 'hole' && f.id.startsWith('screw') ? [f] : []));
+    expect(round.map((h) => [h.diameter, h.depth]).slice(0, 2)).toEqual([[13, 4.5], [6.6, 18]]);
+    expect(round).toHaveLength(2 * 5);
+    // The pivot is at the right-hand end seen from above: nearest x = 0 in the underside's view.
+    expect(round[0]!.center).toEqual({ x: 40, y: 28 });
+  });
+
+  it('keeps every screw clear of the blade wherever the blade is', () => {
+    for (const leftOf of [200, 250, 333, 420]) {
+      const other = sledLayout({ ...sled, leftOf }, t);
+      expect(other.screws.every((s) => Math.abs(s.x - leftOf) >= SLED.clearOfBlade)).toBe(true);
+      expect(other.screws.filter((s) => !s.slot && s.y < 100)).toHaveLength(1);
+    }
+  });
+
+  it('says what cannot be made', () => {
+    expect(sledProblems(sled, t)).toEqual([]);
+    expect(sledProblems(sled, 0)).toEqual(["Choose the sled's material."]);
+    expect(sledProblems(sled, 9)[0]).toMatch(/12 mm thick or more/);
+    expect(sledProblems({ ...sled, leftOf: 120 }, t)[0]).toMatch(/stops short of the left mitre slot: 152 mm/);
+    expect(sledProblems({ ...sled, rightOf: 120 }, t)[0]).toMatch(/stops short of the right mitre slot: 177 mm/);
+    expect(sledProblems({ ...sled, capacity: 50 }, t)[0]).toMatch(/must cut 100 mm at least/);
+    expect(sledProblems({ ...sled, fenceHeight: 40 }, t)[0]).toMatch(/must stand 50 mm at least/);
+    expect(sledProblems({ ...sled, slotDepth: 0 }, t)).toEqual(['Every size must be more than 0.']);
+  });
+
+  it('is on the Jigs page: its picture, its notes, and G-code that parses with one change of bit', async () => {
+    const shop = createStarterShopProfile();
+    const item = jigItems(shop).find((i) => i.id === 'crosscut-sled')!;
+    expect([item.group, item.made, item.untested, item.single, item.problems(item.defaults)]).toEqual(['Jigs', 'cnc', true, true, []]);
+    const objects = await item.build(item.defaults);
+    expect(objects.map((o) => o.name)).toEqual(['Sled base', 'Fence and far rail', 'Runners']);
+    for (const o of objects) expect(o.mesh.volume).toBeGreaterThan(0);
+    const notes = sledNotes(sled, t, (mm) => `${mm} mm`);
+    expect(notes[0]).toMatch(/^The base is 600 mm across and 442 mm from front to back, and cuts work up to 350 mm wide\./);
+    expect(notes.join(' ')).toMatch(/five-cut test/);
+    const files = item.gcode!(item.defaults, 1, shop.activeMachineId);
+    expect(files).toHaveLength(1);
+    const text = files[0]!.text!;
+    const parser = new (loadGCodeTools().GCodeParser)();
+    await parser.parseString(text);
+    expect(parser.events.filter((e) => e.kind === 'alarm')).toEqual([]);
+    // The runners' pilot holes with the small bit, then everything else with the bit that cuts the base out.
+    expect(text.match(/\(MSG, \d\/5 T\d [^)]*\)/g)!.map((m) => m.replace(/ - .*/, ''))).toEqual([
+      '(MSG, 1/5 T1 Case: holes, 3.5 mm',
+      '(MSG, 2/5 T2 Case: holes, 13 mm',
+      '(MSG, 3/5 T2 Case: holes, 6.6 mm',
+      '(MSG, 4/5 T2 Case: dados',
+      '(MSG, 5/5 T2 Case: cutout',
+    ]);
+  }, 120000);
+});

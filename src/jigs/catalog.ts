@@ -18,6 +18,7 @@ import { INSERT_PLAY, INSERT_UNDER, type Caddy, type Dividers, type KnifeInsert,
 import { type BladeTilt, type CarrierBoard, carrierNotes, carrierParts, carrierProblems } from './carrierBoard';
 import { carrierObjects } from './carrierPicture';
 import { type CarrierStop,buildCarrierStopObjects, carrierStopNotes, carrierStopProblems } from './carrierStop';
+import { type CrosscutSled, sledNotes, sledObjects, sledParts, sledProblems } from './crosscutSled';
 import { type DowelJig,type HingeCupJig, type PullTemplate, type ShelfPinJig, buildDowelJig, buildHingeCupJig, buildPullTemplate, buildShelfPinJig, dowelJigProblems, hingeCupJigProblems, pullTemplateProblems, shelfPinJigProblems } from './drillJigs';
 import { buildInstallKitObjects } from './installKit';
 import { type PocketCover, buildPocketCover, coverSize, pocketCoverProblems } from './pocketCover';
@@ -498,7 +499,46 @@ export function jigItems(shop: ShopProfile): JigItem[] {
   const carrierPartsOf =(v: JigValues) => carrierParts(carrierOf(v), String(v.materialId), tabStock(v.materialId));
   const carrierStock = shop.materialCatalog.find((m) => m.groupId === 'plywood' && m.measuredThickness.mm > 15) ?? shop.materialCatalog.find((m) => stock.some((s) => s.value === m.id));
 
+  const sledFields: JigField[] = [
+    { key: 'materialId', label: 'Cut from', kind: 'choice', choices: stock, hint: 'Flat plywood 1/2" thick or more: the base, the fence and the far rail.' },
+    { key: 'capacity', label: 'Cuts work up to', kind: 'mm', hint: 'The room between the fence and the far rail. Small is light, and easier to keep accurate.' },
+    { key: 'leftOf', label: 'Base, left of the blade', kind: 'mm' },
+    { key: 'rightOf', label: 'Base, right of the blade', kind: 'mm' },
+    { key: 'toLeft', label: 'Blade to the left slot', kind: 'mm', hint: "Measured on the saw: from the blade's left face to the near edge of the left mitre slot. Tune me." },
+    { key: 'toRight', label: 'Blade to the right slot', kind: 'mm', hint: "From the blade's right face to the near edge of the right mitre slot. Tune me." },
+    { key: 'slotWidth', label: "Mitre slot's width", kind: 'mm', hint: 'Usually 3/4".' },
+    { key: 'slotDepth', label: "Mitre slot's depth", kind: 'mm', hint: 'Usually 3/8".' },
+    { key: 'fenceHeight', label: "Fence's height", kind: 'mm', hint: 'Above the base: the cut and 30 mm more at least.' },
+  ];
+  const sledOf = (v: JigValues): CrosscutSled => ({
+    capacity: num(v, 'capacity'),
+    leftOf: num(v, 'leftOf'),
+    rightOf: num(v, 'rightOf'),
+    slotWidth: num(v, 'slotWidth'),
+    slotDepth: num(v, 'slotDepth'),
+    toLeft: num(v, 'toLeft'),
+    toRight: num(v, 'toRight'),
+    fenceHeight: num(v, 'fenceHeight'),
+  });
+
   const jigs: JigItem[] = [
+    {
+      id: 'crosscut-sled',
+      name: 'Table saw crosscut sled',
+      group: 'Jigs',
+      made: 'cnc',
+      about: "A small sled that slides on runners in the table saw's two mitre slots, for square cuts across a board. The CNC cuts the runners' dados and the fence's screw holes in one setup, so the fence starts out close to square to the blade; one end of it pivots and the rest is on slots, and a test cut sets it exactly.",
+      untested: true,
+      single: true,
+      fields: sledFields,
+      // A sled 24" across with 14" between its fence and rail; the slots of a common 10" saw, to be measured.
+      defaults: { materialId: carrierStock?.id ?? '', capacity: 355.6, leftOf: 304.8, rightOf: 304.8, toLeft: 108, toRight: 133, slotWidth: 19.05, slotDepth: 9.525, fenceHeight: 76.2 },
+      problems: (v) => (tabStock(v.materialId) ? sledProblems(sledOf(v), tabStock(v.materialId)) : ["Choose the sled's material."]),
+      build: (v, wasmUrl) => sledObjects(sledOf(v), tabStock(v.materialId), wasmUrl),
+      gcode: (v, _quantity, machineId) => insertFiles(sledParts(sledOf(v), String(v.materialId), tabStock(v.materialId)), 'crosscut-sled', shop, machineId),
+      notes: (v) => sledNotes(sledOf(v), tabStock(v.materialId), (mm) => bothUnits(mm, { ...DEFAULT_UNIT_PREFERENCES, ...shop.units }.sizes)),
+      fileName: 'crosscut-sled.gcode',
+    },
     {
       id: 'carrier-board',
       name: 'Table saw carrier board',
