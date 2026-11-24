@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { loadGCodeTools } from '@/gcode/gcodeTools';
 import { jigItems } from '@/jigs/catalog';
 import { type CrosscutSled, KERF_STRIP, SLED, SLED_RUNNER, kerfStripParts, kerfStripSize, sledLayout, sledNotes, sledParts, sledProblems, sledRunnerHeight } from '@/jigs/crosscutSled';
+import { SLED_STOP_PRINT, type SledStop, buildSledStop, sledStopProblems, sledStopSize } from '@/jigs/sledStop';
 import { RUNNER_PRINT, type SledRunner, buildSledRunner, runnerHeight, sledRunnerProblems } from '@/jigs/sledRunner';
 import { createStarterShopProfile } from '@/libraries';
 
@@ -140,7 +141,7 @@ describe('the table saw crosscut sled', () => {
     const item = jigItems(shop).find((i) => i.id === 'crosscut-sled')!;
     const values = { ...item.defaults, kerfStrip: 'yes' };
     expect(item.problems(values)).toEqual([]);
-    expect((await item.build(values)).map((o) => o.name)).toEqual(['Sled base', 'Fence and far rail', 'Runners', 'Kerf strip']);
+    expect((await item.build(values)).map((o) => o.name)).toEqual(['Sled base', 'Fence and far rail', 'Runners', 'Guard', 'Kerf strip']);
     const files = item.gcode!(values, 1, shop.activeMachineId);
     expect(files).toHaveLength(3);
     const parser = new (loadGCodeTools().GCodeParser)();
@@ -154,12 +155,42 @@ describe('the table saw crosscut sled', () => {
     expect(files[2]!.note).toMatch(/3 parts on a blank/);
   }, 120000);
 
+  it('has a printed stop: a saddle over the fence, clamped by a bolt in a nut in its back leg', async () => {
+    const stop: SledStop = { fenceThickness: 36, fenceHeight: 76, bolt: 6, nutFlats: 10, nutThickness: 5 };
+    expect(sledStopProblems(stop)).toEqual([]);
+    // The front leg's 8, the fence and 0.6 to slide, the back leg's 16; the fence's height and the bridge's 8.
+    expect(sledStopSize(stop)).toEqual({ across: 60.6, along: 40, high: 84 });
+    const mesh = await buildSledStop(stop);
+    const at = (k: number) => Array.from(mesh.positions).filter((_, n) => n % 3 === k);
+    const span = (k: number) => [Math.min(...at(k)), Math.max(...at(k))].map((v) => Math.round(v * 100) / 100);
+    // On its side on the bed: across the fence, its height along the bed, and the fence's length up. The front leg stops 2 short of the base.
+    expect([span(0), span(1), span(2)]).toEqual([[0, 60.6], [0, 82], [0, 40]]);
+    // The front leg, the bridge and the back leg, less the bore and the nut's slot.
+    const solid = 8 * 82 * 40 + 52.6 * 8 * 40 + 16 * 36 * 40;
+    expect(mesh.volume).toBeLessThan(solid);
+    expect(mesh.volume).toBeGreaterThan(solid - 2500);
+    expect(sledStopProblems({ ...stop, fenceHeight: 40 })[0]).toMatch(/too low for this stop/);
+    expect(sledStopProblems({ ...stop, nutFlats: 30 }).join(' ')).toMatch(/too wide for the stop/);
+    const item = jigItems(createStarterShopProfile()).find((i) => i.id === 'sled-stop')!;
+    expect([item.made, item.untested, item.problems(item.defaults)]).toEqual(['print', true, []]);
+    expect((await item.build(item.defaults))[0]!.print).toEqual(SLED_STOP_PRINT);
+  });
+
   it('is on the Jigs page: its picture, its notes, and G-code that parses with one change of bit', async () => {
     const shop = createStarterShopProfile();
     const item = jigItems(shop).find((i) => i.id === 'crosscut-sled')!;
     expect([item.group, item.made, item.untested, item.single, item.problems(item.defaults)]).toEqual(['Jigs', 'cnc', true, true, []]);
     const objects = await item.build(item.defaults);
-    expect(objects.map((o) => o.name)).toEqual(['Sled base', 'Fence and far rail', 'Runners']);
+    expect(objects.map((o) => o.name)).toEqual(['Sled base', 'Fence and far rail', 'Runners', 'Guard']);
+    // The guard is a block behind the fence, centred on the blade: three layers of the stock deep.
+    const guard = objects[3]!.mesh;
+    const gs = (k: number) => Array.from(guard.positions).filter((_, n) => n % 3 === k);
+    const stock = shop.materialCatalog.find((m) => m.id === item.defaults.materialId)!.measuredThickness.mm;
+    expect([Math.min(...gs(0)), Math.max(...gs(0))].map((v) => Math.round(v * 10) / 10)).toEqual([254.8, 354.8]);
+    expect(Math.max(...gs(1))).toBeCloseTo(10);
+    expect(Math.min(...gs(1))).toBeCloseTo(10 - 3 * stock);
+    expect((await item.build({ ...item.defaults, guard: 'no' })).map((o) => o.name)).toEqual(['Sled base', 'Fence and far rail', 'Runners']);
+    expect(item.notes!(item.defaults).join(' ')).toMatch(/The guard: 3 pieces/);
     for (const o of objects) expect(o.mesh.volume).toBeGreaterThan(0);
     const notes = sledNotes(sled, t, (mm) => `${mm} mm`);
     expect(notes[0]).toMatch(/^The base is 600 mm across and 442 mm from front to back, and cuts work up to 350 mm wide\./);

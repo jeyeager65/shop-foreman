@@ -64,6 +64,12 @@ export const KERF_STRIP = {
   under: 9,
 };
 
+/**
+ * The guard: a block glued to the back of the fence where the blade comes through it, so the blade at the end of a
+ * cut is inside wood, not in the open where hands are. Layers of the sled's stock glued face to face.
+ */
+export const SLED_GUARD = { width: 100, layers: 3 };
+
 /** The runners: lengths that fit a printer's bed, each held by two screws from below into pilot holes in its dado. */
 export const SLED_RUNNER = {
   /** How deep a runner sits in the base, and how far it stays off the bottom of the saw's slot. */
@@ -89,6 +95,8 @@ export interface CrosscutSled {
   toRight: Mm;
   /** How high the fence and the rail stand above the base. */
   fenceHeight: Mm;
+  /** A block behind the fence over the blade's way out. */
+  guard?: boolean;
   /** A replaceable strip along the blade's line, of stock this thick: the base is then cut on both faces. */
   kerfStrip?: { materialId: Id; thickness: Mm };
 }
@@ -307,13 +315,17 @@ export function sledNotes(s: CrosscutSled, thickness: Mm, len: (mm: Mm) => strin
           `The kerf strip: ${len(l.strip.x1 - l.strip.x0 - KERF_STRIP.play)} by ${len(l.strip.y1 - l.strip.y0 - KERF_STRIP.play)}, ${len(s.kerfStrip.thickness)} thick, in a recess in the base's upper face between the fence and the rail, so the base is cut on both faces: the CNC's files have a second setup, turned over on pins. Countersink the strip's ${l.strip.screws.length} holes by hand and screw it down with short countersunk screws, their heads below its face; they are ${len(KERF_STRIP.screwsOut)} from the blade's line. Fit a strip before the blade is raised through the base. Keep one for each angle the blade is tilted to, and change it when its kerf is worn wide.`,
         ]
       : []),
-    `The fence must stand above the blade where it comes through: keep ${len(30)} of fence over the cut, and lower the blade to just over the work. Mark where the blade leaves the back of the fence and keep hands away from it; a block glued over that place is better (not yet part of this sled).`,
+    `The fence must stand above the blade where it comes through: keep ${len(30)} of fence over the cut, and lower the blade to just over the work.`,
+    s.guard
+      ? `The guard: ${SLED_GUARD.layers} pieces of the sled's stock ${len(SLED_GUARD.width)} by ${len(s.fenceHeight)}, cut on the saw and glued face to face into a block ${len(SLED_GUARD.layers * thickness)} deep. Glue it to the back of the fence, centred on the blade's line, with no screw or nail in it. Stop pushing when the cut is through: the blade must stay inside the block, which is ${len(SLED_GUARD.layers * thickness)} of travel past the back of the fence. A stop block clamped to the saw's table or its outfeed, which the sled meets, makes sure of it.`
+      : 'Mark where the blade leaves the back of the fence and keep hands away from it; a block glued over that place is better.',
   ];
 }
 
 const RUNNER_COLOR = 0x3f6fb5;
 const FENCE_COLOR = 0xc79a5b;
 const STRIP_COLOR = 0x7a5a3a;
+const GUARD_COLOR = 0xb5382e;
 
 /** The sled's picture, as it stands on the saw: the base with its kerf, the fence and the rail on it, the runners under it. */
 export async function sledObjects(s: CrosscutSled, thickness: Mm, wasmUrl?: string): Promise<PrintObject[]> {
@@ -341,6 +353,10 @@ export async function sledObjects(s: CrosscutSled, thickness: Mm, wasmUrl?: stri
     { name: 'Fence and far rail', mesh: meshOf(uprights), placements: [{ x: 0, y: 0 }], look: { color: FENCE_COLOR } },
     { name: 'Runners', mesh: meshOf(runners), placements: [{ x: 0, y: 0 }], look: { color: RUNNER_COLOR } },
   ];
+  if (s.guard) {
+    const deep = SLED_GUARD.layers * thickness;
+    objects.push({ name: 'Guard', mesh: meshOf(box(l.blade - SLED_GUARD.width / 2, l.fence.from - deep, thickness, [SLED_GUARD.width, deep, s.fenceHeight])), placements: [{ x: 0, y: 0 }], look: { color: GUARD_COLOR } });
+  }
   if (l.strip && s.kerfStrip) {
     const p = KERF_STRIP.play / 2;
     const strip = keep(box(l.strip.x0 + p, l.strip.y0 + p, thickness - s.kerfStrip.thickness, [l.strip.x1 - l.strip.x0 - 2 * p, l.strip.y1 - l.strip.y0 - 2 * p, s.kerfStrip.thickness]).subtract(kerf));

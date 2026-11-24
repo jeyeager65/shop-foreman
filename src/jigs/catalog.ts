@@ -19,6 +19,7 @@ import { type BladeTilt, type CarrierBoard, carrierNotes, carrierParts, carrierP
 import { carrierObjects } from './carrierPicture';
 import { type CarrierStop,buildCarrierStopObjects, carrierStopNotes, carrierStopProblems } from './carrierStop';
 import { type CrosscutSled, kerfStripParts, sledNotes, sledObjects, sledParts, sledProblems } from './crosscutSled';
+import { type SledStop, buildSledStopObjects, sledStopNotes, sledStopProblems } from './sledStop';
 import { type SledRunner, buildSledRunnerObjects, sledRunnerNotes, sledRunnerProblems } from './sledRunner';
 import { type DowelJig,type HingeCupJig, type PullTemplate, type ShelfPinJig, buildDowelJig, buildHingeCupJig, buildPullTemplate, buildShelfPinJig, dowelJigProblems, hingeCupJigProblems, pullTemplateProblems, shelfPinJigProblems } from './drillJigs';
 import { buildInstallKitObjects } from './installKit';
@@ -510,6 +511,7 @@ export function jigItems(shop: ShopProfile): JigItem[] {
     { key: 'slotWidth', label: "Mitre slot's width", kind: 'mm', hint: 'Usually 3/4".' },
     { key: 'slotDepth', label: "Mitre slot's depth", kind: 'mm', hint: 'Usually 3/8".' },
     { key: 'fenceHeight', label: "Fence's height", kind: 'mm', hint: 'Above the base: the cut and 30 mm more at least.' },
+    { key: 'guard', label: "A guard block over the blade's way out", kind: 'choice', choices: yesNo, hint: 'Glued to the back of the fence: the blade ends its cut inside it.' },
     { key: 'kerfStrip', label: 'A kerf strip that can be changed', kind: 'choice', choices: yesNo, hint: 'A thin strip let into the base along the blade: one for each angle of the blade. The base is then cut on both faces.' },
     { key: 'stripId', label: 'Kerf strip cut from', kind: 'choice', choices: shop.materialCatalog.filter((m) => m.measuredThickness.mm <= 7).map((m) => ({ title: materialTitle(m), value: m.id })), when: (v) => v.kerfStrip === 'yes' },
     { key: 'strips', label: 'Kerf strips', kind: 'count', hint: 'How many to cut: the one in use and spares.', when: (v) => v.kerfStrip === 'yes' },
@@ -523,6 +525,7 @@ export function jigItems(shop: ShopProfile): JigItem[] {
     toLeft: num(v, 'toLeft'),
     toRight: num(v, 'toRight'),
     fenceHeight: num(v, 'fenceHeight'),
+    guard: v.guard !== 'no',
     ...(v.kerfStrip === 'yes' ? { kerfStrip: { materialId: String(v.stripId), thickness: tabStock(v.stripId) } } : {}),
   });
   // The thickest of the thin sheets: a countersunk screw wants something to sit in.
@@ -532,6 +535,7 @@ export function jigItems(shop: ShopProfile): JigItem[] {
     return [...sledParts(s, String(v.materialId), t), ...kerfStripParts(s, t, num(v, 'strips', 1))];
   };
 
+  const sledStopOf = (v: JigValues): SledStop => ({ fenceThickness: num(v, 'fenceThickness'), fenceHeight: num(v, 'fenceHeight'), bolt: num(v, 'bolt'), nutFlats: num(v, 'nutFlats'), nutThickness: num(v, 'nutThickness') });
   const sledRunnerOf = (v: JigValues): SledRunner => ({ slotWidth: num(v, 'slotWidth'), slotDepth: num(v, 'slotDepth'), fit: num(v, 'fit'), hole: num(v, 'hole'), spread: v.spread !== 'no' });
 
   const jigs: JigItem[] = [
@@ -545,7 +549,7 @@ export function jigItems(shop: ShopProfile): JigItem[] {
       single: true,
       fields: sledFields,
       // A sled 24" across with 14" between its fence and rail; the slots of a common 10" saw, to be measured.
-      defaults: { materialId: carrierStock?.id ?? '', capacity: 355.6, leftOf: 304.8, rightOf: 304.8, toLeft: 108, toRight: 133, slotWidth: 19.05, slotDepth: 9.525, fenceHeight: 76.2, kerfStrip: 'no', stripId: sledStrip?.id ?? '', strips: 3 },
+      defaults: { materialId: carrierStock?.id ?? '', capacity: 355.6, leftOf: 304.8, rightOf: 304.8, toLeft: 108, toRight: 133, slotWidth: 19.05, slotDepth: 9.525, fenceHeight: 76.2, guard: 'yes', kerfStrip: 'no', stripId: sledStrip?.id ?? '', strips: 3 },
       problems: (v) => (tabStock(v.materialId) ? sledProblems(sledOf(v), tabStock(v.materialId)) : ["Choose the sled's material."]),
       build: (v, wasmUrl) => sledObjects(sledOf(v), tabStock(v.materialId), wasmUrl),
       gcode: (v, _quantity, machineId) => insertFiles(sledPartsOf(v), 'crosscut-sled', shop, machineId),
@@ -571,6 +575,26 @@ export function jigItems(shop: ShopProfile): JigItem[] {
       build: (v, wasmUrl) => buildSledRunnerObjects(sledRunnerOf(v), wasmUrl),
       notes: (v) => sledRunnerNotes(sledRunnerOf(v), (mm) => bothUnits(mm, { ...DEFAULT_UNIT_PREFERENCES, ...shop.units }.cnc)),
       fileName: 'sled-runner.3mf',
+    },
+    {
+      id: 'sled-stop',
+      name: 'Crosscut sled stop',
+      group: 'Jigs',
+      made: 'print',
+      about: "A stop for cutting several pieces to one length on the crosscut sled: a saddle that sits over the top of the sled's fence and is clamped to it by a bolt from behind. The end of the work butts against the leg that hangs down the fence's face. It needs no track in the fence.",
+      untested: true,
+      fields: [
+        { key: 'fenceThickness', label: "Fence's thickness", kind: 'mm', hint: 'Its two layers, measured once glued.' },
+        { key: 'fenceHeight', label: "Fence's height", kind: 'mm', hint: "Above the sled's base, as typed on the sled's page." },
+        { key: 'bolt', label: 'Bolt', kind: 'mm', hint: 'Its diameter: 6 mm for an M6, 6.35 mm for a 1/4"-20.' },
+        { key: 'nutFlats', label: 'Nut, across its flats', kind: 'mm', hint: '10 mm for an M6, 11.1 mm for a 1/4"-20.' },
+        { key: 'nutThickness', label: "Nut's thickness", kind: 'mm' },
+      ],
+      defaults: { fenceThickness: 2 * (carrierStock?.measuredThickness.mm ?? 18.25), fenceHeight: 76.2, bolt: 6, nutFlats: 10, nutThickness: 5 },
+      problems: (v) => sledStopProblems(sledStopOf(v)),
+      build: (v, wasmUrl) => buildSledStopObjects(sledStopOf(v), wasmUrl),
+      notes: (v) => sledStopNotes(sledStopOf(v), (mm) => bothUnits(mm, { ...DEFAULT_UNIT_PREFERENCES, ...shop.units }.cnc)),
+      fileName: 'sled-stop.3mf',
     },
     {
       id: 'carrier-board',
