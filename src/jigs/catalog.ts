@@ -15,7 +15,8 @@ import { POCKET_TEST, POCKET_TEST_FILE, type PocketKind, buildPocketTest, lowPoc
 import { activeMachine, cutDiameter, isBallNose, tabFitOf } from '@/plan';
 import type { Handle, Hinge, Id, Mm, PocketSleeve, ShelfPin, ShopProfile } from '@/model';
 import { INSERT_PLAY, INSERT_UNDER, type Caddy, type Dividers, type KnifeInsert, type SpiceInsert, caddyParts, caddyProblems, dividerParts, dividerProblems, insertCopies, insertFiles, insertObjects, insertPartLines, knifeParts, knifeProblems, knifeSlots, spiceLayout, spiceParts, spiceProblems } from './drawerInserts';
-import { type DowelJig, type HingeCupJig, type PullTemplate, type ShelfPinJig, buildDowelJig, buildHingeCupJig, buildPullTemplate, buildShelfPinJig, dowelJigProblems, hingeCupJigProblems, pullTemplateProblems, shelfPinJigProblems } from './drillJigs';
+import { type BladeTilt, type CarrierBoard, carrierNotes, carrierParts, carrierProblems } from './carrierBoard';
+import { type DowelJig,type HingeCupJig, type PullTemplate, type ShelfPinJig, buildDowelJig, buildHingeCupJig, buildPullTemplate, buildShelfPinJig, dowelJigProblems, hingeCupJigProblems, pullTemplateProblems, shelfPinJigProblems } from './drillJigs';
 import { buildInstallKitObjects } from './installKit';
 import { type PocketCover, buildPocketCover, coverSize, pocketCoverProblems } from './pocketCover';
 import { POCKET_SCREW, type PocketSection, bothUnits, cutTimeWords, farthestSeat, pocketSection } from './pocketSection';
@@ -455,7 +456,63 @@ export function jigItems(shop: ShopProfile): JigItem[] {
   const tabStock = (id: unknown): Mm => shop.materialCatalog.find((m) => m.id === id)?.measuredThickness.mm ?? 0;
   const tabKind = (values: JigValues): TabTestKind => (values.kind === 'through' || values.kind === 'blind' ? values.kind : 'both');
 
+  const yesNo = [
+    { title: 'Yes', value: 'yes' },
+    { title: 'No', value: 'no' },
+  ];
+  const carrierFields: JigField[] = [
+    { key: 'materialId', label: 'Cut from', kind: 'choice', choices: stock, hint: 'Plywood 1/2" thick or more: it must stay flat.' },
+    { key: 'along', label: "The work's edge to be cut", kind: 'mm', hint: 'Its longest edge that is cut: along the blade.' },
+    { key: 'back', label: 'The work, back from that edge', kind: 'mm', hint: 'How far it reaches from the cut toward the fence.' },
+    { key: 'turned', label: 'Holes for the work turned a quarter too', kind: 'choice', choices: yesNo, hint: 'For a piece cut on all four edges: its ends are cut with it turned.' },
+    {
+      key: 'tilt',
+      label: 'The blade tilts',
+      kind: 'choice',
+      choices: [
+        { title: 'To the right, toward the rip fence', value: 'right' },
+        { title: 'To the left, away from the rip fence', value: 'left' },
+      ],
+      hint: 'Seen from where the saw is fed, the fence on the right. It says which way up the work goes.',
+    },
+    { key: 'clampBack', label: 'Clamps back from the cut edge', kind: 'mm', hint: "To the middle of a clamp's base." },
+    { key: 'holesAlong', label: "Clamp's holes, along it", kind: 'mm', hint: "Between the middles of its base's holes, along the clamp." },
+    { key: 'holesAcross', label: "Clamp's holes, across it", kind: 'mm', hint: 'Tune me: measure the clamp.' },
+    { key: 'reach', label: "Clamp's reach", kind: 'mm', hint: 'From the middle of its base forward to the spindle that presses. Tune me: measure the clamp.' },
+    { key: 'handle', label: "Clamp's handle", kind: 'mm', hint: 'From the middle of its base back to the end of its handle, closed. Tune me: measure the clamp.' },
+    { key: 'baseWidth', label: "Clamp's base, across", kind: 'mm' },
+    { key: 'height', label: "Clamp's height", kind: 'mm', hint: 'Handle and all: what the blade must clear.' },
+    { key: 'pilot', label: 'Pilot holes', kind: 'mm', hint: "For the clamps' and the stops' wood screws: 3.5 mm for a #10 or a #12." },
+  ];
+  const carrierOf = (v: JigValues): CarrierBoard => ({
+    along: num(v, 'along'),
+    back: num(v, 'back'),
+    turned: v.turned !== 'no',
+    clamp: { holesAlong: num(v, 'holesAlong'), holesAcross: num(v, 'holesAcross'), reach: num(v, 'reach'), handle: num(v, 'handle'), baseWidth: num(v, 'baseWidth'), height: num(v, 'height') },
+    clampBack: num(v, 'clampBack'),
+    pilot: num(v, 'pilot'),
+  });
+  const carrierPartsOf = (v: JigValues) => carrierParts(carrierOf(v), String(v.materialId), tabStock(v.materialId));
+  const carrierStock = shop.materialCatalog.find((m) => m.groupId === 'plywood' && m.measuredThickness.mm > 15) ?? shop.materialCatalog.find((m) => stock.some((s) => s.value === m.id));
+
   const jigs: JigItem[] = [
+    {
+      id: 'carrier-board',
+      name: 'Table saw carrier board',
+      group: 'Jigs',
+      made: 'cnc',
+      about: 'A board that rides against the table saw\'s rip fence and carries the work past the blade, for a cut at an exact place and angle on a piece that has no edge to run against the fence, such as a bevel round a carved panel. Its own edge is the cut line. The work rests against two screw stops and is held by two toggle clamps, so it is moved a little at a time until the cut is where it should be.',
+      untested: true,
+      single: true,
+      fields: carrierFields,
+      // A panel 20" by 10", cut on all four edges; a horizontal toggle clamp of the common small size, its base 38 by 35 mm.
+      defaults: { materialId: carrierStock?.id ?? '', along: 508, back: 254, turned: 'yes', tilt: 'right', clampBack: 60, holesAlong: 22, holesAcross: 25, reach: 95, handle: 70, baseWidth: 35, height: 64, pilot: 3.5 },
+      problems: (v) => (tabStock(v.materialId) ? carrierProblems(carrierOf(v), tabStock(v.materialId)) : ["Choose the board's material."]),
+      build: (v, wasmUrl) => insertObjects(carrierPartsOf(v), wasmUrl),
+      gcode: (v, _quantity, machineId) => insertFiles(carrierPartsOf(v), 'carrier-board', shop, machineId),
+      notes: (v) => carrierNotes(carrierOf(v), tabStock(v.materialId), (v.tilt === 'left' ? 'left' : 'right') as BladeTilt, (mm) => bothUnits(mm, { ...DEFAULT_UNIT_PREFERENCES, ...shop.units }.sizes)),
+      fileName: 'carrier-board.gcode',
+    },
     {
       id: 'pocket-guide',
       name: 'Pocket-hole drill guide',

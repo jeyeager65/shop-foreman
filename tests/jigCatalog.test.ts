@@ -26,6 +26,7 @@ describe('the catalog of things that are not cabinet parts', () => {
       ['Drawer inserts', 'caddy', 'cnc'],
       ['Drawer inserts', 'tray-bins', 'print'],
       ['Drawer inserts', 'tray-divider', 'print'],
+      ['Jigs', 'carrier-board', 'cnc'],
       ['Jigs', 'pocket-guide', 'print'],
       ['Jigs', 'pocket-test', 'cnc'],
       ['Jigs', 'pocket-cover', 'print'],
