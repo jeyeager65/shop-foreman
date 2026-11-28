@@ -53,12 +53,12 @@ const machine = computed(() => store.machine);
 /** The largest piece on hand: the project's own, or the machine profile's sheet. */
 const stock = computed(() => plan.value?.stock);
 const ownStock = computed(() => !!choice.value?.stock);
+/** How the parts lie, where it can be said in a few words: all in one row, or all one behind the other. */
 const arrangement = computed(() => {
-  const count = blank.value?.partIds.length ?? 0;
-  if (count < 2) return '';
-  const a = blank.value?.arrangement;
-  if (Array.isArray(a)) return `Parts in ${a.length} rows, one behind the other`;
-  return a === 'column' ? 'Parts one behind the other' : 'Parts side by side';
+  const placed = blank.value?.setups.at(-1)?.placements ?? [];
+  if (placed.length < 2) return '';
+  const same = (key: 'x' | 'y') => placed.every((p) => Math.abs(p.origin[key] - placed[0]!.origin[key]) < 0.01);
+  return same('y') ? 'Parts side by side' : same('x') ? 'Parts one behind the other' : `${placed.length} parts, packed from the front-left corner`;
 });
 const inches = computed(() => store.sizeLength);
 const mm = computed(() => store.cncLength);

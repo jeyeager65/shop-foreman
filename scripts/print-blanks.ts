@@ -25,7 +25,7 @@ const all = [...job.parts, ...job.cabinetParts];
 console.log(`${project.name}: ${job.plan.blanks.length} blanks, ${job.files.length} files, planned in ${ms} ms`);
 for (const blank of job.plan.blanks) {
   const grain = blank.grainAxis ? `, grain along ${blank.grainAxis.toUpperCase()}` : '';
-  console.log(`\n${blank.index}. ${blank.label}: ${inch(blank.size.width)} x ${inch(blank.size.height)}, ${JSON.stringify(blank.arrangement)}, ${blank.edgeMargin} mm edge waste${grain}`);
+  console.log(`\n${blank.index}. ${blank.label}: ${inch(blank.size.width)} x ${inch(blank.size.height)}, ${blank.edgeMargin} mm edge waste${grain}`);
   for (const setup of blank.setups) {
     console.log(`   setup ${setup.index}, face ${setup.faceUp} up: ${setup.operationKeys.join(', ') || '(nothing to cut yet)'}`);
     for (const p of setup.placements) {

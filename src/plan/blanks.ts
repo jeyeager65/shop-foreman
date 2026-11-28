@@ -13,7 +13,7 @@ import { needsTiling } from './parts';
 
 /** How the layout says its parts do not fit the sheet (`chooseLayout`): never passed on for a part on a blank of its own. */
 const SHEET_TOO_SMALL = 'These parts do not fit on one piece of your stock';
-import { type BlankLayout, arrangementFor, chooseLayout, needsFlip, planSetups } from './setups';
+import { type BlankLayout, chooseLayout, needsFlip, placeOn, planSetups, probeOnBlank } from './setups';
 
 type Size = { width: Mm; height: Mm };
 
@@ -55,7 +55,10 @@ interface Group {
   parts: Part[];
 }
 
-/** The ways a set of parts may lie on a blank, most wanted first. */
+/**
+ * The ways a set of parts may lie on a blank, most wanted first. Parts with grain lie with it along the sheet's,
+ * one way or the other; parts with none are the layout's to turn, each on its own.
+ */
 function orientations(parts: Part[], grained: boolean, stock: Size): { turned: Set<Id>; grainAxis?: 'x' | 'y'; stock: Size; fixed: boolean }[] {
   if (grained) {
     const long = Math.max(stock.width, stock.height);
@@ -67,10 +70,7 @@ function orientations(parts: Part[], grained: boolean, stock: Size): { turned: S
       { turned: ids((p) => p.grain === 'height'), grainAxis: 'x', stock: { width: long, height: short }, fixed: true },
     ];
   }
-  const none = { turned: new Set<Id>(), stock, fixed: false };
-  const each = parts.map((p) => ({ turned: new Set([p.id]), stock, fixed: false }));
-  const all = parts.length > 1 ? [{ turned: new Set(parts.map((p) => p.id)), stock, fixed: false }] : [];
-  return [none, ...each, ...all];
+  return [{ turned: new Set<Id>(), stock, fixed: false }];
 }
 
 /**
@@ -109,7 +109,7 @@ export function planBlanks(
   }
 
   const cutting = { width: machine.cuttingArea.x.mm, height: machine.cuttingArea.y.mm, tileLength: machine.tiling?.maxLength.mm };
-  const fitOn = (group: Group, list: Part[], force = false): Fit | null => {
+  const fitOn = (group: Group, list: Part[], force = false, quick = false): Fit | null => {
     const set = inOrder(list);
     // One part too long for the cutting area has a blank of its own, cut in two set-ups along Y.
     const tile = set.length === 1 && needsTiling(set[0]!, cutting);
@@ -119,10 +119,21 @@ export function planBlanks(
     const tooMuch = set.reduce((sum, p) => sum + area(p), 0) > stock.width * stock.height;
     for (const way of orientations(set, group.grained, stock)) {
       if (tooMuch && !force) break;
-      const laid = set.map((p) => (way.turned.has(p.id) ? turnedCopy(p) : p));
-      const layout = chooseLayout(ops, laid, group.thickness, machine, way.stock, way.fixed, tile);
+      const forGrain = set.map((p) => (way.turned.has(p.id) ? turnedCopy(p) : p));
+      // Turned for its grain, or by the layout where it has none.
+      const lie = (found: BlankLayout) => {
+        const turned = new Set([...way.turned, ...found.turned]);
+        return { turned, laid: set.map((p) => (turned.has(p.id) ? turnedCopy(p) : p)) };
+      };
+      // The probe plate sits on a part where one has room for it; where none has, the blank's front corner is kept clear of parts.
+      let layout = chooseLayout(ops, forGrain, machine, way.stock, way.fixed, tile, !group.grained, quick);
+      const tried = lie(layout);
+      if (!probeOnBlank(planSetups(ops, tried.laid, { ...layout.blank, thickness: group.thickness }, machine, layout.placements, tried.turned).warnings)) {
+        layout = chooseLayout(ops, forGrain, machine, way.stock, way.fixed, tile, !group.grained, quick, true);
+      }
       const fits = !layout.warnings.some((w) => w.code === 'stockTooSmall');
-      const fit: Fit = { parts: set, laid, turned: way.turned, grainAxis: way.grainAxis, ops, layout, fits };
+      const { turned, laid } = lie(layout);
+      const fit: Fit = { parts: set, laid, turned, grainAxis: way.grainAxis, ops, layout, fits };
       if (fits) return fit;
       first ??= fit;
       if (tooMuch) break;
@@ -140,7 +151,7 @@ export function planBlanks(
       let placed = false;
       for (let i = 0; i < bins.length && !placed; i++) {
         if (!bins[i]!.fits) continue;
-        const grown = fitOn(group, [...bins[i]!.parts, part]);
+        const grown = fitOn(group, [...bins[i]!.parts, part], false, true);
         if (grown) {
           bins[i] = grown;
           placed = true;
@@ -153,7 +164,9 @@ export function planBlanks(
         bins.push({ ...alone, layout: { ...alone.layout, warnings: alone.layout.warnings.filter((w) => !(w.code === 'stockTooSmall' && w.message.startsWith(SHEET_TOO_SMALL))) } });
       }
     }
-    return bins.sort((a, b) => order.get(a.parts[0]!.id)! - order.get(b.parts[0]!.id)!);
+    // Each blank's parts are settled: laid out again with every order tried, for the smallest blank.
+    const settled = bins.map((bin) => (bin.fits && bin.parts.length > 1 ? (fitOn(group, bin.parts) ?? bin) : bin));
+    return settled.sort((a, b) => order.get(a.parts[0]!.id)! - order.get(b.parts[0]!.id)!);
   };
 
   const nested = groups.map((group) => ({ group, fits: nest(group) }));
@@ -171,8 +184,12 @@ export function planBlanks(
         height: own ? (choice.height?.mm ?? minimum.height) : minimum.height,
         thickness: group.thickness,
       };
-      const arrangement = own ? arrangementFor(fit.ops, fit.laid, size, machine) : fit.layout.arrangement;
-      const planned = planSetups(fit.ops, fit.laid, size, machine, arrangement, fit.turned);
+      let placements = own ? placeOn(fit.ops, fit.laid, size, machine) : fit.layout.placements;
+      let planned = planSetups(fit.ops, fit.laid, size, machine, placements, fit.turned);
+      if (own && !probeOnBlank(planned.warnings)) {
+        placements = placeOn(fit.ops, fit.laid, size, machine, true);
+        planned = planSetups(fit.ops, fit.laid, size, machine, placements, fit.turned);
+      }
       const index = blanks.length + 1;
       blanks.push({
         id: `blank-${index}`,
@@ -181,7 +198,6 @@ export function planBlanks(
         materialId: group.materialId,
         size,
         minimum,
-        arrangement,
         edgeMargin: fit.layout.edgeMargin,
         ...(fit.grainAxis ? { grainAxis: fit.grainAxis } : {}),
         partIds: fit.parts.map((p) => p.id),

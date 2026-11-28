@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { arrangementOf } from './arrangement';
 import { describe, expect, it } from 'vitest';
 import { loadGCodeTools } from '@/gcode/gcodeTools';
 import { buildJob } from '@/job/buildJob';
@@ -69,15 +70,18 @@ describe('the frameless reference cabinet on its blanks', () => {
     expect(onCnc).toHaveLength(9);
   });
 
-  it('fixes the known gap: the 23-7/8" drawer front fits the 24" x 48" sheet, with a door turned beside it', () => {
+  it('fixes the known gap: the 23-7/8" drawer front fits the 24" x 48" sheet, turned beside a door', () => {
     expect(job.plan.warnings.some((w) => ['stockTooSmall', 'outsideCuttingArea', 'blankTooSmall'].includes(w.code))).toBe(false);
     const [first] = blanks;
-    expect([first!.size.width, first!.size.height].map(frac)).toEqual(['25-1/2"', '21-7/8"']);
+    expect([first!.size.width, first!.size.height].map(frac)).toEqual(['20-7/8"', '25-7/8"']);
     const front = first!.setups[1]!;
+    // MDF has no grain: the layout turns the drawer front on end, since the blank comes out smaller for it.
     expect(front.placements.map((p) => [p.partId, p.turned])).toEqual([
-      ['doors-1/door-left', true],
-      ['drawer-1/front', false],
+      ['doors-1/door-left', false],
+      ['drawer-1/front', true],
     ]);
+    // From the front-left corner: the drawer front at the border, the door beside it.
+    expect(front.placements.find((p) => p.partId === 'drawer-1/front')!.origin.x).toBeCloseTo(20, 6);
   });
 
   it('keeps every blank within the stock and the machine', () => {
@@ -203,7 +207,7 @@ describe('the frameless reference cabinet on its blanks', () => {
     }
   });
 
-  it('cuts a turned part where it lies: the hinge cups inside the turned door, the cutout round it', () => {
+  it('cuts each part where it lies: the hinge cups inside the door, the pocket inside the turned drawer front, the cutout round both', () => {
     const [first] = blanks;
     const lines = (text: string) => text.split('\n');
     const section = (text: string, label: string) => {
@@ -213,7 +217,7 @@ describe('the frameless reference cabinet on its blanks', () => {
       return moves(text, from + 1, next < 0 ? Infinity : next);
     };
 
-    // Back up: the door is mirrored left to right and turned; its cups are bored inside it.
+    // Back up: the door is mirrored left to right; its cups are bored inside it.
     const back = footprints(first!, 0, parts).find((r) => r.id === 'doors-1/door-left')!;
     const cups = section(job.files[0]!.text, 'hinge cups');
     expect(cups.length).toBeGreaterThan(10);
@@ -223,9 +227,27 @@ describe('the frameless reference cabinet on its blanks', () => {
       expect(p.y).toBeGreaterThan(back.y0);
       expect(p.y).toBeLessThan(back.y1);
     }
-    // A door's cups are along its hinge edge, top and bottom: turned, they are spread along X.
-    const xs = cups.slice(1).map((p) => p.x);
-    expect(Math.max(...xs) - Math.min(...xs)).toBeGreaterThan(400);
+    // A door's cups are along its hinge edge, top and bottom: spread along Y, as it lies.
+    const ys = cups.slice(1).map((p) => p.y);
+    expect(Math.max(...ys) - Math.min(...ys)).toBeGreaterThan(400);
+
+    // Front up: the turned drawer front's panel pocket is cleared inside it, along its length as it lies.
+    const turnedFront = footprints(first!, 1, parts).find((r) => r.id === 'drawer-1/front')!;
+    expect(turnedFront.y1 - turnedFront.y0).toBeGreaterThan(turnedFront.x1 - turnedFront.x0);
+    // (Up to the bit change after it, which goes to the probe spot.)
+    const frontUp = lines(job.files[1]!.text);
+    const pocketFrom = frontUp.findIndex((l) => l.includes('(MSG, ') && l.includes('Drawer: panel pocket'));
+    const pocketTo = frontUp.findIndex((l, i) => i > pocketFrom && (l.startsWith('G4 P0') || /\(MSG, \d+\/\d+ /.test(l)));
+    const pocket = moves(job.files[1]!.text, pocketFrom + 1, pocketTo < 0 ? Infinity : pocketTo);
+    expect(pocket.length).toBeGreaterThan(10);
+    for (const p of pocket.slice(2)) {
+      expect(p.x).toBeGreaterThan(turnedFront.x0);
+      expect(p.x).toBeLessThan(turnedFront.x1);
+      expect(p.y).toBeGreaterThan(turnedFront.y0);
+      expect(p.y).toBeLessThan(turnedFront.y1);
+    }
+    const pocketYs = pocket.slice(2).map((p) => p.y);
+    expect(Math.max(...pocketYs) - Math.min(...pocketYs)).toBeGreaterThan(400);
 
     // Front up: both cutouts together reach the bit's radius (and the finishing allowance) outside the parts.
     const rects = footprints(first!, 1, parts);
@@ -261,7 +283,8 @@ describe('the face frame reference cabinet on its blanks', () => {
       ['3/4" Plywood, 2 of 2', 1],
       ['1/2" Plywood', 4],
     ]);
-    expect(job.plan.blanks[0]!.arrangement).toEqual([2, 1]);
+    // The drawer front on end, the two doors beside it: one row.
+    expect(arrangementOf(job.plan.blanks[0]!)).toBe('row');
     expect(job.files).toHaveLength(5);
   });
 

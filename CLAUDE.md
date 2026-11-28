@@ -66,7 +66,10 @@ Ask before making product decisions.
 - A hole barely bigger than the bit (the flip pin holes with a 1/4" bit) is peck
   drilled; a smaller bit helixes it. The Plan row offers both.
 - Probe spot: near the stock's front-left corner on a 20 mm square of uncut top
-  surface; never over removed material.
+  surface; never over removed material. It may be on the waste or on a part: inside the part's edges and clear
+  of everything cut into the face that is up, at any time in the setup (`probeSpot`, `probeHost`,
+  `src/plan/setups.ts`). Parts are packed from that corner (`src/plan/pack.ts`); it is kept clear of parts only
+  where no part has room for the plate.
 - Flip pins: 1/4" steel dowels, holes +0.1 mm, through the blank and 6 mm into
   the spoilboard, never deeper than the bit's cutting length (the rest is drilled
   by hand, and the plan says how much). The holes land wherever the job was zeroed,

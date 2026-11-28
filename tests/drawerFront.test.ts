@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { arrangementOf } from './arrangement';
 import { describe, expect, it } from 'vitest';
 import { buildCabinetAssembly, deriveCabinetParts, deriveParts, doorSetOf, drawerSideOverlay, isDrawer, partBox, designsOf } from '@/design';
 import { loadGCodeTools } from '@/gcode/gcodeTools';
@@ -90,17 +91,24 @@ describe('drawer front on the face frame cabinet', () => {
     expect(job.plan.operations.filter((o) => o.kind === 'install')).toHaveLength(1);
     expect(job.plan.installKit.map((j) => j.template)).toEqual(['supportBlock', 'gapShim']);
     expect(job.plan.warnings.filter((w) => w.code === 'noCapableTool' || w.code === 'unsupported')).toEqual([]);
-    // Side by side is 47" wide and one behind the other 51" long: neither fits the 34" wide
-    // machine with a 24" x 48" sheet. The doors go in front and the drawer front behind.
+    // Side by side as designed is 47" wide and one behind the other 51" long: neither fits the 34" wide
+    // machine with a 24" x 48" sheet. The drawer front is turned on end (MDF has no grain) against the
+    // blank's left border, and the two doors stand beside it: one row, 32-1/8" across the machine.
     const fronts = job.plan.blanks[0]!;
     expect(fronts.partIds).toEqual(['doors-1/door-left', 'doors-1/door-right', 'drawer-1/front']);
-    expect(fronts.arrangement).toEqual([2, 1]);
-    expect([fronts.size.width, fronts.size.height].map(frac)).toEqual(['23-7/8"', '31"']);
-    expect(fronts.warnings.map((w) => w.code)).toEqual(['tightMargins']);
+    expect(arrangementOf(fronts)).toBe('row');
+    expect([fronts.size.width, fronts.size.height].map(frac)).toEqual(['32-1/8"', '23-5/8"']);
+    // The border round the parts is as wanted: nothing is squeezed.
+    expect(fronts.warnings.map((w) => w.code)).toEqual([]);
     const [, front] = fronts.setups;
-    const at = (id: string) => front!.placements.find((q) => q.partId === id)!.origin;
-    expect(at('doors-1/door-left').y).toBeCloseTo(at('doors-1/door-right').y, 6);
-    expect(at('drawer-1/front').y - at('doors-1/door-left').y).toBeCloseTo(20.5 * 25.4 + 20, 6);
+    const placed = (id: string) => front!.placements.find((q) => q.partId === id)!;
+    const at = (id: string) => placed(id).origin;
+    expect([placed('doors-1/door-left').turned, placed('doors-1/door-right').turned, placed('drawer-1/front').turned]).toEqual([false, false, true]);
+    expect(at('drawer-1/front')).toEqual({ x: 20, y: 20 });
+    expect(at('drawer-1/front').x).toBeLessThan(at('doors-1/door-left').x);
+    expect(at('doors-1/door-left').x).toBeLessThan(at('doors-1/door-right').x);
+    // The probe plate sits on the drawer front's frame, by the blank's front-left corner: no corner is kept clear for it.
+    expect(front!.probeSpot.at).toEqual({ x: 42, y: 42 });
     // Like operations share a bit change: 1/4", 1/8" clean-up, V bit, 1/4" again. The
     // two sides and the box walls add one each: the 1/8" bit, then the 1/4".
     expect(job.plan.summary.toolChanges).toBe(6);

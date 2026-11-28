@@ -1,3 +1,4 @@
+import { arrangementOf } from './arrangement';
 import { describe, expect, it } from 'vitest';
 import { buildJob } from '@/job/buildJob';
 import { createStarterShop } from '@/libraries';
@@ -26,7 +27,7 @@ describe('doors one behind the other', () => {
   it('still makes both setups, with every move on the blank', () => {
     const [blank] = job.plan.blanks;
     expect(job.plan.blanks).toHaveLength(1);
-    expect(blank!.arrangement).toBe('column');
+    expect(arrangementOf(blank!)).toBe('column');
     expect(job.files).toHaveLength(2);
     for (const file of job.files) {
       const r = reach(file.text);

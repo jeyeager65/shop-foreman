@@ -191,7 +191,7 @@ describe('milestone 4 reference job: the shop wall', () => {
     expect({ A: count('A'), B: count('B'), C: count('C'), D: count('D'), E: count('E'), F: count('F'), G: count('G') }).toEqual({ A: 22, B: 14, C: 21, D: 13, E: 11, F: 11, G: 18 });
     expect(all).toHaveLength(110);
     expect(all.filter((p) => p.tag === 'G').map((p) => p.copy)).toEqual([...Array(7).fill(1), ...Array(7).fill(2), 1, 1, 2, 2]);
-    expect([job.plan.blanks.length, job.files.length]).toEqual([20, 22]);
+    expect([job.plan.blanks.length, job.files.length]).toEqual([14, 16]);
     // The parts of different cabinets share blanks.
     const cabinetOf = cabinetIdOf(project);
     expect(job.plan.blanks.filter((b) => new Set(b.partIds.map((id) => cabinetOf(id))).size > 1).length).toBeGreaterThan(5);

@@ -267,8 +267,7 @@ export interface PlannedBlank {
   size: { width: Mm; height: Mm; thickness: Mm };
   /** The smallest blank its parts, flip pins and probe spot fit on, within the stock on hand. */
   minimum: { width: Mm; height: Mm };
-  /** How the parts are arranged, and the waste actually left at the blank's edges. */
-  arrangement: 'row' | 'column' | number[];
+  /** The border actually kept clear of parts at the blank's edges. Where each part lies is in its setups. */
   edgeMargin: Mm;
   /**
    * Set for a material with grain: the machine axis the sheet's grain runs along on

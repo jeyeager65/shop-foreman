@@ -82,9 +82,10 @@ describe.each(['frameless', 'faceFrame'] as ConstructionStyle[])('a %s cabinet w
       const onBlank = job.plan.blanks.filter((b) => b.partIds.includes(part.id)).length;
       expect(onBlank + cut.filter((n) => n === part.name).length, part.name).toBe(1);
     }
-    // The probe spot of each setup is where it was: on the blank's front-left corner waste.
-    expect(job.programs[0]!.setup.probeSpot.at).toBeDefined();
-    expect(job.programs.map((p) => p.setup.probeSpot)).toEqual(with_.programs.map((p) => p.setup.probeSpot));
+    // The probe spot of each setup is by the blank's front-left corner: on the waste there, or on a part (a side
+    // with no notch for a toe kick has room for it, where a notched one has not).
+    expect(job.programs).toHaveLength(with_.programs.length);
+    for (const program of job.programs) expect(Math.hypot(program.setup.probeSpot.at.x, program.setup.probeSpot.at.y)).toBeLessThan(150);
     for (const file of job.files) {
       const parser = new (loadGCodeTools().GCodeParser)();
       await parser.parseString(file.text);

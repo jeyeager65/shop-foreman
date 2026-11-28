@@ -1,5 +1,6 @@
-import { type Rect, insetRect, rectsOverlap } from '@/geometry/rect';
+import { type Rect, asRect, insetRect, rectsOverlap } from '@/geometry/rect';
 import type { Feature, Id, MachineProfile, Mm, Operation, OperationKind, Part, PlanWarning, Point, Setup } from '@/model';
+import { PACK_ORDERS, PACK_TURNS, type PackItem, type PackOrder, type PackTurn, type Packed, pack } from './pack';
 import { pinHoleDiameter } from './tools';
 
 /** Cutting order inside a setup. The cutout is last so parts stay attached. */
@@ -103,102 +104,38 @@ export const DEFAULT_SHEET_TRIM: Mm = 3.175;
 const STOCK_STEP: Mm = 25.4 / 8;
 const EPS = 1e-6;
 
-/**
- * 'row': parts side by side across X. 'column': one behind the other along Y.
- * A list of numbers: rows one behind the other, with that many parts in each, in
- * part order (two doors in front and a drawer front behind them is `[2, 1]`).
- */
-export type Arrangement = 'row' | 'column' | number[];
 type Size = { width: Mm; height: Mm };
 
-/** The parts split into rows, front to back. */
-function rowsOf(parts: Part[], arrangement: Arrangement): Part[][] {
-  if (arrangement === 'row') return parts.length ? [parts] : [];
-  if (arrangement === 'column') return parts.map((p) => [p]);
-  const rows: Part[][] = [];
-  let i = 0;
-  for (const n of arrangement) {
-    rows.push(parts.slice(i, i + n));
-    i += n;
-  }
-  if (i < parts.length) rows.push(parts.slice(i));
-  return rows.filter((r) => r.length > 0);
-}
+/** Tune me: how much smaller a blank must come out for parts with no grain to be turned on it. */
+const TURN_GAIN = 0.02;
 
-const rowSize = (row: Part[], spacing: Mm): Size => ({
-  width: row.reduce((sum, p) => sum + p.size.width, 0) + spacing * (row.length - 1),
-  height: Math.max(...row.map((p) => p.size.height)),
-});
-
-/** The space the parts take up together, without any waste around them. */
-function extent(parts: Part[], spacing: Mm, arrangement: Arrangement): Size {
-  const sizes = rowsOf(parts, arrangement).map((row) => rowSize(row, spacing));
-  return {
-    width: Math.max(0, ...sizes.map((s) => s.width)),
-    height: sizes.reduce((sum, s) => sum + s.height, 0) + spacing * Math.max(0, sizes.length - 1),
-  };
-}
-
-/** Rows filled in part order, each as wide as `limit` allows. */
-function wrapRows(parts: Part[], spacing: Mm, limit: Mm): number[] {
-  const counts: number[] = [];
-  let width = 0;
-  for (const part of parts) {
-    const next = width === 0 ? part.size.width : width + spacing + part.size.width;
-    if (width > 0 && next > limit + EPS) {
-      counts.push(1);
-      width = part.size.width;
-    } else {
-      if (counts.length === 0) counts.push(0);
-      counts[counts.length - 1]!++;
-      width = next;
-    }
-  }
-  return counts;
-}
-
-/** Parts centred on the blank, as seen with the front face up. */
-function layoutFrontUp(
-  parts: Part[],
-  blank: Blank,
-  spacing: Mm,
-  arrangement: Arrangement,
-): { placements: Map<string, Point>; fits: boolean } {
-  const total = extent(parts, spacing, arrangement);
-  let y = (blank.height - total.height) / 2;
-  const placements = new Map<string, Point>();
-  // Each row is centred across the blank, and each part in the depth of its row.
-  for (const row of rowsOf(parts, arrangement)) {
-    const size = rowSize(row, spacing);
-    let x = (blank.width - size.width) / 2;
-    for (const part of row) {
-      placements.set(part.id, { x, y: y + (size.height - part.size.height) / 2 });
-      x += part.size.width + spacing;
-    }
-    y += size.height + spacing;
-  }
-  const margin = Math.min((blank.width - total.width) / 2, (blank.height - total.height) / 2);
-  return { placements, fits: margin >= PART_ALLOWANCE - EPS };
-}
+/** What a flip pin needs clear round its centre, out to the edge of a part. */
+const pinClear = (machine: MachineProfile): Mm => pinHoleDiameter(machine) / 2 + PART_ALLOWANCE / 2 + PART_ALLOWANCE;
 
 /**
- * The smallest blank for one arrangement and edge margin, before rounding: the parts
- * plus the margin all round, then more depth until the flip pins and the probe spot
- * have room. The layout rules decide, not a formula.
+ * Where no part may lie on a blank of this width: on a blank that is flipped, the front flip pin, on the line it
+ * is turned about (the rear pin is behind the parts and only makes the blank longer, `lengthFor`). The probe's
+ * square of uncut surface may be on a part (`probeSpot`), so its corner is kept clear only when asked
+ * (`probeCorner`: no part has room for it): the front-left corner, and on a flipped blank the same corner as it
+ * lies turned over, its front-right.
  */
-function smallestFor(ops: Operation[], parts: Part[], thickness: Mm, machine: MachineProfile, arrangement: Arrangement, margin: Mm): Size {
-  const total = extent(parts, machine.nesting.partSpacing, arrangement);
-  const size = { width: total.width + 2 * margin, height: total.height + 2 * margin };
-  for (let i = 0; i < 400; i++) {
-    const { warnings } = planSetups(ops, parts, { ...size, thickness }, machine, arrangement);
-    const short = warnings.filter((w) => w.code === 'blankTooSmall');
-    if (short.length === 0) break;
-    // The pins sit at the front and back and the probe spot fits there too, so depth
-    // is what they need. Only parts that don't fit at all need more width as well.
-    if (short.some((w) => w.message.includes('too small for these parts'))) size.width += 0.5;
-    size.height += 0.5;
+function keptClear(machine: MachineProfile, width: Mm, flip: boolean, probeCorner: boolean): Rect[] {
+  const probe = machine.probe.edgeInset + machine.probe.clearSquare + PART_ALLOWANCE;
+  const corners = probeCorner ? [{ x0: 0, y0: 0, x1: probe, y1: probe }, ...(flip ? [{ x0: width - probe, y0: 0, x1: width, y1: probe }] : [])] : [];
+  if (!flip) return corners;
+  const pin = pinClear(machine);
+  return [...corners, { x0: width / 2 - pin, y0: 0, x1: width / 2 + pin, y1: machine.nesting.pinInset + pin }];
+}
+
+/** How long the blank must be for these parts: the border behind them, and room for the rear flip pin behind any part on its line. */
+function lengthFor(packed: Packed, machine: MachineProfile, width: Mm, border: Mm, flip: boolean): Mm {
+  let length = packed.top + border;
+  if (!flip) return length;
+  const pin = pinClear(machine);
+  for (const r of packed.rects.values()) {
+    if (r.x0 < width / 2 + pin - EPS && r.x1 > width / 2 - pin + EPS) length = Math.max(length, r.y1 + pin + machine.nesting.pinInset);
   }
-  return size;
+  return length;
 }
 
 const roundUp = (v: Mm) => Math.ceil(v / STOCK_STEP - 1e-9) * STOCK_STEP;
@@ -210,166 +147,297 @@ const within = (b: Size, limit: Size, fixed = false) =>
   (b.width <= limit.width + EPS && b.height <= limit.height + EPS) ||
   (!fixed && b.width <= limit.height + EPS && b.height <= limit.width + EPS);
 
+interface Packing {
+  packed: Packed;
+  /** The blank, before its length is rounded. */
+  size: Size;
+}
+
+/**
+ * The parts packed on a piece no wider than `width`, and the blank made as narrow as they leave it. A blank that
+ * is flipped is turned about its middle, so what is kept clear moves with its width: it is packed again at each
+ * narrower width, for as long as the blank gets smaller.
+ */
+function packWithin(items: PackItem[], machine: MachineProfile, width: Mm, border: Mm, flip: boolean, probeCorner: boolean, order: PackOrder, turn: PackTurn): Packing | null {
+  let found: Packing | null = null;
+  let w = width;
+  for (let i = 0; i < 6; i++) {
+    const packed = pack(items, { width: w, border, spacing: machine.nesting.partSpacing, keepOut: keptClear(machine, w, flip, probeCorner) }, order, turn);
+    if (!packed) break;
+    const size = { width: w, height: lengthFor(packed, machine, w, border, flip) };
+    if (found && size.width * size.height >= found.size.width * found.size.height - EPS) break;
+    found = { packed, size };
+    const narrower = Math.min(w, roundUp(packed.right + border));
+    if (narrower >= w - EPS) break;
+    w = narrower;
+  }
+  return found;
+}
+
 export interface BlankLayout {
   /** The smallest blank that works, rounded up to the next 1/8" where the stock allows. */
   blank: Size;
-  arrangement: Arrangement;
-  /** Waste left between the parts and the blank's edges. */
+  /** Each part's front-left corner on the blank, seen with the front face up. */
+  placements: Map<Id, Point>;
+  /** The parts the layout turned a quarter turn round (of those it was free to turn). */
+  turned: Set<Id>;
+  /** The border kept clear of parts at the blank's edges. */
   edgeMargin: Mm;
   warnings: PlanWarning[];
 }
 
+const itemsOf = (parts: Part[], turns: boolean): PackItem[] => parts.map((p) => ({ id: p.id, width: p.size.width, height: p.size.height, turns }));
+
 /**
- * Picks how the parts go on the blank and how big the blank must be, within the
- * largest piece of stock on hand. Side by side is tried first, then one behind the
- * other, then rows as wide as the stock or the machine allows; if none fits, the
- * edge waste is squeezed down toward the least the cut needs. If nothing fits, the
+ * Lays the parts out on a blank and says how big the blank must be, within the largest piece of stock on hand
+ * and the machine. The parts are packed from the blank's front-left corner, where the job is zeroed, toward its
+ * back, so the blank is one cut across the stock and what is left of the stock is in one piece. Several orders
+ * of placing them are tried and the smallest blank kept. If the parts do not fit with the border wanted round
+ * them, the border is squeezed down toward the least the cut needs, with a warning; if they fit at none, the
  * result is the layout that would, with a warning.
  *
- * `parts` are as they lie on the blank: a turned part comes in with its width and
- * height swapped. `fixed`: the stock may not be turned (its grain runs along its height
- * or width as given).
+ * `parts` are as they lie on the blank: a part turned for its grain comes in with its width and height swapped.
+ * `fixed`: the stock may not be turned (its grain runs along its height or width as given). `free`: the parts
+ * have no grain and may each be turned, which the layout does only where it saves real area. `quick`: the first
+ * layout that fits, for asking whether a set of parts fits at all.
  */
 export function chooseLayout(
   ops: Operation[],
   parts: Part[],
-  thickness: Mm,
   machine: MachineProfile,
   stock?: Size,
   fixed = false,
   /** The blank may be as long as the machine tiles: for one part too long for the cutting area. Its side waste is wide enough for the pins. */
   tile = false,
+  free = false,
+  quick = false,
+  /** Keep the blank's front corner clear for the probe: when no part has room for its square (`probeOnBlank`). */
+  probeCorner = false,
 ): BlankLayout {
   const long = tile && machine.tiling ? machine.tiling.maxLength.mm : undefined;
   const wanted = Math.max(machine.nesting.edgeMargin ?? DEFAULT_EDGE_MARGIN, long ? TILE_SIDE_MARGIN : 0);
   const least = long ? TILE_SIDE_MARGIN : PART_ALLOWANCE;
   const area: Size = { width: machine.cuttingArea.x.mm, height: long ?? machine.cuttingArea.y.mm };
-  const spacing = machine.nesting.partSpacing;
-  /** Rows wrapped to each width the blank could have: the stock either way round, or the machine. */
-  const wrapped = (margin: Mm): Arrangement[] => {
-    const widths = (stock ? (fixed ? [stock.width] : [stock.width, stock.height]) : [area.width]).filter((w) => w <= area.width + EPS);
-    const found: number[][] = [];
-    for (const width of widths) {
-      const counts = wrapRows(parts, spacing, width - 2 * margin);
-      const plain = counts.length === 1 || counts.length === parts.length; // the same as 'row' or 'column'
-      if (!plain && !found.some((f) => f.join() === counts.join())) found.push(counts);
-    }
-    return found;
-  };
-  const onMachine = (b: Size) => b.width <= area.width + EPS && b.height <= area.height + EPS;
-  const ok = (b: Size) => (!stock || within(b, stock, fixed)) && onMachine(b);
+  const flip = needsFlip(ops, parts);
+  const items = itemsOf(parts, free);
+  const turns: PackTurn[] = free ? (quick ? ['asIs', 'lowest'] : PACK_TURNS) : ['asIs'];
+  const orders: PackOrder[] = quick ? ['height'] : PACK_ORDERS;
+  // The piece the blank is cut from, each way round it may lie, no bigger than the machine cuts.
+  const ways: [Mm, Mm][] = stock ? (fixed || Math.abs(stock.width - stock.height) < EPS ? [[stock.width, stock.height]] : [[stock.width, stock.height], [stock.height, stock.width]]) : [[area.width, area.height]];
+  const pieces = ways.map(([across, along]) => ({ width: Math.min(across, area.width), height: Math.min(along, area.height) }));
 
-  const attempt = (margin: Mm): { blank: Size; arrangement: Arrangement } | null => {
-    const arrangements: Arrangement[] = parts.length > 1 ? ['row', 'column', ...(parts.length > 2 ? wrapped(margin) : [])] : ['row'];
-    for (const arrangement of arrangements) {
-      // Quick no: the parts and their margin alone are already too big.
-      const total = extent(parts, spacing, arrangement);
-      if (!ok({ width: total.width + 2 * margin, height: total.height + 2 * margin })) continue;
-      const raw = smallestFor(ops, parts, thickness, machine, arrangement, margin);
-      const rounded = { width: roundUp(raw.width), height: roundUp(raw.height) };
-      if (ok(rounded)) return { blank: rounded, arrangement };
-      if (ok(raw)) return { blank: raw, arrangement };
+  interface Found {
+    blank: Size;
+    packed: Packed;
+  }
+  const attempt = (border: Mm): Found | null => {
+    let plain: Found | null = null;
+    let any: Found | null = null;
+    const areaOf = (f: Found) => f.blank.width * f.blank.height;
+    for (const piece of pieces) {
+      for (const turn of turns) {
+        for (const order of orders) {
+          const packing = packWithin(items, machine, piece.width, border, flip, probeCorner, order, turn);
+          if (!packing) continue;
+          const rounded = roundUp(packing.size.height);
+          const height = rounded <= piece.height + EPS ? rounded : packing.size.height;
+          if (height > piece.height + EPS) continue;
+          const found = { blank: { width: packing.size.width, height }, packed: packing.packed };
+          if (quick) return found;
+          if (packing.packed.turned.size === 0 && (!plain || areaOf(found) < areaOf(plain) - EPS)) plain = found;
+          if (!any || areaOf(found) < areaOf(any) - EPS) any = found;
+        }
+      }
     }
-    return null;
+    // Parts are left as they come unless turning some saves real area.
+    return plain && any && areaOf(any) >= areaOf(plain) * (1 - TURN_GAIN) ? plain : any;
   };
 
-  // The widest margin that fits, in half millimetres from the wanted one down to the least. A smaller
-  // margin never makes a blank bigger, so the search halves the range instead of trying each step:
-  // parts that do not fit at the least margin fit at none (nesting asks that of many sets of parts).
+  // The widest border that fits, in half millimetres from the wanted one down to the least. A smaller
+  // border never makes a blank bigger, so the search halves the range instead of trying each step:
+  // parts that do not fit at the least border fit at none (nesting asks that of many sets of parts).
   const steps = Math.max(0, Math.floor((wanted - least + EPS) / 0.5));
-  const marginAt = (step: number) => wanted - step * 0.5;
-  let best: { found: NonNullable<ReturnType<typeof attempt>>; margin: Mm } | null = null;
+  const borderAt = (step: number) => wanted - step * 0.5;
+  let best: { found: Found; border: Mm } | null = null;
   const first = attempt(wanted);
-  if (first) best = { found: first, margin: wanted };
+  if (first) best = { found: first, border: wanted };
   else if (steps > 0) {
-    const last = attempt(marginAt(steps));
+    const last = attempt(borderAt(steps));
     if (last) {
-      best = { found: last, margin: marginAt(steps) };
+      best = { found: last, border: borderAt(steps) };
       // Between a step that does not fit (lo) and one that does (hi).
       let lo = 0;
       let hi = steps;
       while (hi - lo > 1) {
         const mid = (lo + hi) >> 1;
-        const found = attempt(marginAt(mid));
+        const found = attempt(borderAt(mid));
         if (found) {
-          best = { found, margin: marginAt(mid) };
+          best = { found, border: borderAt(mid) };
           hi = mid;
         } else lo = mid;
       }
     }
   }
   if (best) {
-    const { found, margin } = best;
+    const { found, border } = best;
     const warnings: PlanWarning[] =
-      margin < wanted - EPS
+      border < wanted - EPS
         ? [{
             code: 'tightMargins',
-            message: `To fit your stock, the waste left around the parts is ${margin} mm instead of ${wanted} mm. Hold the blank down carefully.`,
+            message: `To fit your stock, the waste left around the parts is ${border} mm instead of ${wanted} mm. Hold the blank down carefully.`,
           }]
         : [];
-    return { ...found, edgeMargin: margin, warnings };
+    return { blank: found.blank, placements: found.packed.at, turned: found.packed.turned, edgeMargin: border, warnings };
   }
 
-  // Nothing fits: show what would be needed.
-  const raw = smallestFor(ops, parts, thickness, machine, 'row', wanted);
-  const blank = { width: roundUp(raw.width), height: roundUp(raw.height) };
+  // Nothing fits: show what would be needed, the parts side by side.
+  const spacing = machine.nesting.partSpacing;
+  const across = parts.reduce((sum, p) => sum + p.size.width, 0) + spacing * Math.max(0, parts.length - 1) + 2 * wanted;
+  const packing = packWithin(itemsOf(parts, false), machine, across, wanted, flip, probeCorner, 'height', 'asIs')!;
+  const blank = { width: roundUp(packing.size.width), height: roundUp(packing.size.height) };
   return {
     blank,
-    arrangement: 'row',
+    placements: packing.packed.at,
+    turned: new Set(),
     edgeMargin: wanted,
     warnings: [{
       code: 'stockTooSmall',
       message: stock && !within(blank, stock, fixed)
-        ? 'These parts do not fit on one piece of your stock, side by side, one behind the other or in rows.'
+        ? 'These parts do not fit on one piece of your stock.'
         : `These parts do not fit in the ${machine.name}'s cutting area on one blank.`,
     }],
   };
 }
 
-/** For a piece the user entered: the first arrangement that fits on it. */
-export function arrangementFor(ops: Operation[], parts: Part[], blank: Blank, machine: MachineProfile): Arrangement {
-  const fits = (a: Arrangement) => !planSetups(ops, parts, blank, machine, a).warnings.some((w) => w.code === 'blankTooSmall');
-  if (parts.length < 2 || fits('row')) return 'row';
-  if (fits('column')) return 'column';
-  const rows = wrapRows(parts, machine.nesting.partSpacing, blank.width - 2 * PART_ALLOWANCE);
-  return fits(rows) ? rows : 'row';
+/**
+ * For a piece the user entered: the parts packed on it as it is, from its front-left corner, with the border
+ * wanted or, failing that, the least. When they do not fit at all they are placed all the same, and the setups
+ * say what is wrong.
+ */
+export function placeOn(ops: Operation[], parts: Part[], blank: Blank, machine: MachineProfile, probeCorner = false): Map<Id, Point> {
+  const flip = needsFlip(ops, parts);
+  const items = itemsOf(parts, false);
+  const wanted = machine.nesting.edgeMargin ?? DEFAULT_EDGE_MARGIN;
+  let fallback: Packed | null = null;
+  for (const border of [wanted, PART_ALLOWANCE]) {
+    for (const order of PACK_ORDERS) {
+      const packed = pack(items, { width: blank.width, border, spacing: machine.nesting.partSpacing, keepOut: keptClear(machine, blank.width, flip, probeCorner) }, order);
+      if (!packed) continue;
+      if (lengthFor(packed, machine, blank.width, border, flip) <= blank.height + EPS) return packed.at;
+      fallback ??= packed;
+    }
+  }
+  return fallback?.at ?? pack(items, { width: Number.MAX_SAFE_INTEGER, border: PART_ALLOWANCE, spacing: machine.nesting.partSpacing, keepOut: [] })!.at;
 }
 
-function probeSpot(machine: MachineProfile, blank: Blank, keepOut: Rect[]): { at: Point; note?: string } | null {
+/** How far inside a part's edges the probe's square stays: clear of the cut round it and of an eased edge. */
+const PROBE_FROM_EDGE: Mm = PART_ALLOWANCE;
+/** Kept between the probe's square and anything cut into the face it stands on. */
+const PROBE_FROM_CUT: Mm = 5;
+/** Tune me: a probe spot further than this from the front-left corner is said, with where it is. */
+const PROBE_NEAR: Mm = 150;
+
+/** Where the probe's square may stand on a part as it lies: inside `inner`, off every rectangle of `cut`. */
+interface ProbeHost {
+  inner: Rect;
+  cut: Rect[];
+}
+
+/** A part as the probe's square meets it: the room round it that is cut, and where on it the square may stand, if anywhere. */
+interface ProbePart {
+  around: Rect;
+  host: ProbeHost | null;
+}
+
+/**
+ * Where on a part the probe plate may sit: on its top surface as it lies in this setup, never over anything
+ * cut into that face, whichever bit and whenever in the setup it is cut (the bit is probed again at every
+ * change). `part` is as it lies (a turned one with its sizes swapped; its features are as designed). None for a
+ * part whose outline is not its rectangle, or with pocket holes in the face that is up.
+ */
+function probeHost(part: Part, origin: Point, turned: boolean, mirrored: boolean, up: 'A' | 'B'): ProbeHost | null {
+  if (part.shaped || part.tabbed) return null;
+  // As designed: a turned part lies a quarter turn anticlockwise, its X along the blank's Y (as the toolpaths place it).
+  const width = turned ? part.size.height : part.size.width;
+  const height = turned ? part.size.width : part.size.height;
+  const point = (q: Point): Point =>
+    turned ? { x: origin.x + (mirrored ? q.y : height - q.y), y: origin.y + q.x } : { x: origin.x + (mirrored ? width - q.x : q.x), y: origin.y + q.y };
+  const box = (points: Point[], grow: Mm): Rect => {
+    const at = points.map(point);
+    return { x0: Math.min(...at.map((q) => q.x)) - grow, y0: Math.min(...at.map((q) => q.y)) - grow, x1: Math.max(...at.map((q) => q.x)) + grow, y1: Math.max(...at.map((q) => q.y)) + grow };
+  };
+  const cut: Rect[] = [];
+  for (const f of part.features) {
+    if (f.kind === 'cutout') {
+      // An opening through the part; its own outline must be its rectangle.
+      if (f.inside) cut.push(box(f.outline, PROBE_FROM_CUT));
+      else if (!asRect(f.outline)) return null;
+    } else if (f.kind === 'pocketHole') {
+      if (f.face === up) return null;
+    } else if (f.kind === 'pocket' || f.kind === 'bevel') {
+      // Always cut from the front; a bevel is as wide as it is deep, about its line.
+      if (up === 'A') cut.push(box(f.kind === 'pocket' ? f.outline : f.path, PROBE_FROM_CUT + (f.kind === 'bevel' ? f.depth : 0)));
+    } else if (f.kind === 'cup') {
+      if (up === 'B') cut.push(box([f.center], f.diameter / 2 + PROBE_FROM_CUT));
+    } else if (f.kind === 'hole') {
+      // In the face that is up, or right through from the other.
+      if ((f.face === 'B' ? 'B' : 'A') === up || f.depth >= part.size.thickness - EPS) cut.push(box([f.center], f.diameter / 2 + PROBE_FROM_CUT));
+    } else if (f.kind === 'dado') {
+      if (f.face === up) cut.push(box(f.outline, PROBE_FROM_CUT));
+    } else if (f.kind === 'slot') {
+      if (f.face === up) cut.push(box(f.path, f.width / 2 + PROBE_FROM_CUT));
+    }
+    // An eased edge is within `PROBE_FROM_EDGE` of the outline.
+  }
+  const inner = insetRect({ x0: origin.x, y0: origin.y, x1: origin.x + part.size.width, y1: origin.y + part.size.height }, PROBE_FROM_EDGE);
+  return { inner, cut };
+}
+
+/**
+ * The probe spot: a square of uncut top surface as near the blank's front-left corner as there is one. It may
+ * be on the waste, clear of the cut round every part and of the pins (`keepOut`), or on a part, inside its edges
+ * and clear of everything cut into its face.
+ */
+function probeSpot(machine: MachineProfile, blank: Blank, keepOut: Rect[], parts: ProbePart[]): { at: Point; note?: string } | null {
   const { clearSquare: size, edgeInset } = machine.probe;
   const step = 5;
+  const free = (square: Rect) =>
+    !keepOut.some((k) => rectsOverlap(square, k)) &&
+    parts.every(
+      (p) =>
+        !rectsOverlap(square, p.around) ||
+        (!!p.host && square.x0 >= p.host.inner.x0 - EPS && square.y0 >= p.host.inner.y0 - EPS && square.x1 <= p.host.inner.x1 + EPS && square.y1 <= p.host.inner.y1 + EPS && !p.host.cut.some((c) => rectsOverlap(square, c))),
+    );
   let best: { at: Point; d: number } | null = null;
   for (let x = edgeInset; x + size <= blank.width - edgeInset; x += step) {
     // Nothing this far right can be nearer than the best so far.
     if (best && x >= best.d) break;
-    let y = edgeInset;
-    while (y + size <= blank.height - edgeInset) {
-      const square = { x0: x, y0: y, x1: x + size, y1: y + size };
-      const hit = keepOut.find((k) => rectsOverlap(square, k));
-      if (hit) {
-        // Every step up to the last one below the back of what is in the way overlaps it too: go on from there.
-        const steps = Math.floor((hit.y1 - edgeInset) / step - 1e-9);
-        y = Math.max(y + step, edgeInset + steps * step);
-        continue;
-      }
+    for (let y = edgeInset; y + size <= blank.height - edgeInset; y += step) {
       const d = Math.hypot(x, y);
-      if (!best || d < best.d) best = { at: { x: x + size / 2, y: y + size / 2 }, d };
-      break; // squares further back at this x are further away
+      if (best && d >= best.d) break; // squares further back at this x are further away still
+      if (!free({ x0: x, y0: y, x1: x + size, y1: y + size })) continue;
+      best = { at: { x: x + size / 2, y: y + size / 2 }, d };
+      break;
     }
   }
   if (!best) return null;
-  const moved = best.at.x > edgeInset + size / 2 + 1e-6 || best.at.y > edgeInset + size / 2 + 1e-6;
-  return moved
+  return best.d > PROBE_NEAR
     ? { at: best.at, note: `${Math.round(best.at.x)} mm right and ${Math.round(best.at.y)} mm back from the front-left corner` }
     : { at: best.at };
 }
+
+/** How `planSetups` says no probe spot was found. */
+const NO_PROBE_SPOT = 'There is no uncut spot on the blank for the probe plate.';
+/** Whether a blank's setups found a place for the probe: when not, its front corner is kept clear of parts for it. */
+export const probeOnBlank = (warnings: PlanWarning[]): boolean => !warnings.some((w) => w.message === NO_PROBE_SPOT);
 
 export function planSetups(
   ops: Operation[],
   parts: Part[],
   blank: Blank,
   machine: MachineProfile,
-  arrangement: Arrangement = 'row',
+  /** Each part's front-left corner on the blank, seen with the front face up (`chooseLayout`, `placeOn`). */
+  placements: ReadonlyMap<Id, Point>,
   /** Ids of the parts that lie a quarter turn round; `parts` already has their sizes swapped. */
   turned: ReadonlySet<Id> = new Set(),
 ): { setups: Setup[]; warnings: PlanWarning[] } {
@@ -377,7 +445,11 @@ export function planSetups(
   const cnc = ops.filter(isCnc);
   if (parts.length === 0) return { setups: [], warnings };
 
-  const { placements, fits } = layoutFrontUp(parts, blank, machine.nesting.partSpacing, arrangement);
+  // Every part on the blank, with room to cut round it.
+  const fits = parts.every((part) => {
+    const at = placements.get(part.id);
+    return !!at && at.x >= PART_ALLOWANCE - EPS && at.y >= PART_ALLOWANCE - EPS && at.x + part.size.width <= blank.width - PART_ALLOWANCE + EPS && at.y + part.size.height <= blank.height - PART_ALLOWANCE + EPS;
+  });
   if (!fits) {
     warnings.push({ code: 'blankTooSmall', message: 'The blank is too small for these parts with room to cut around them.' });
   }
@@ -406,9 +478,10 @@ export function planSetups(
 
   const setups = faces.map((faceUp, i): Setup => {
     const placed = parts.map((part) => {
-      const front = placements.get(part.id)!;
-      // Flipping left to right mirrors X across the blank; the pins sit on that axis.
-      const origin = faceUp === 'B' ? { x: blank.width - front.x - part.size.width, y: front.y } : front;
+      const front = placements.get(part.id) ?? { x: PART_ALLOWANCE, y: PART_ALLOWANCE };
+      // Flipping left to right mirrors X across the blank; the pins sit on that axis. A blank that is not flipped
+      // lies as it was laid out, from its front-left corner, whichever face its parts show.
+      const origin = flip && faceUp === 'B' ? { x: blank.width - front.x - part.size.width, y: front.y } : { ...front };
       // On a blank that is not flipped, a part whose work is all on one face lies that face up.
       const own = worked.get(part.id);
       const up = !flip && own?.size === 1 ? [...own][0]! : faceUp;
@@ -428,9 +501,11 @@ export function planSetups(
     if (pinRects.some((pin) => partRects.some((part) => rectsOverlap(pin, part)))) {
       warnings.push({ code: 'blankTooSmall', message: 'There is no room for the flip pins clear of the parts.' });
     }
-    const spot = probeSpot(machine, blank, [...partRects, ...pinRects]);
+    const sized = new Map(parts.map((part) => [part.id, part]));
+    const probeParts = placed.map((p, n): ProbePart => ({ around: partRects[n]!, host: probeHost(sized.get(p.partId)!, p.origin, turned.has(p.partId), p.mirrored, p.mirrored ? 'B' : 'A') }));
+    const spot = probeSpot(machine, blank, pinRects, probeParts);
     if (!spot) {
-      warnings.push({ code: 'blankTooSmall', message: 'There is no uncut spot on the blank for the probe plate.' });
+      warnings.push({ code: 'blankTooSmall', message: NO_PROBE_SPOT });
     } else if (spot.note) {
       warnings.push({ code: 'probeSpotMoved', message: `Setup ${i + 1}: the probe spot is ${spot.note}.` });
     }
@@ -474,7 +549,7 @@ export function planSetups(
   const rear = pinXs.map((x) => ({ x, y: TILE_PIN_FROM_FRONT + shift }));
   const tilePins = [...front, ...rear];
   const tilePinRects = tilePins.map((p) => ({ x0: p.x - pinR, y0: p.y - pinR, x1: p.x + pinR, y1: p.y + pinR }));
-  const tileWarnings = warnings.filter((w) => w.code !== 'probeSpotMoved' && w.message !== 'There is no uncut spot on the blank for the probe plate.');
+  const tileWarnings = warnings.filter((w) => w.code !== 'probeSpotMoved' && w.message !== NO_PROBE_SPOT);
   if (tilePinRects.some((pin) => pin.x0 < 0 || pin.x1 > blank.width || partRects.some((part) => rectsOverlap(pin, part)))) {
     tileWarnings.push({ code: 'blankTooSmall', message: 'There is no room at the sides of the blank for the pins it is slid along on.' });
   }
@@ -516,8 +591,12 @@ export function planSetups(
   /** The probe spot of a tile: on what the machine reaches of the sheet once it is slid `by`. */
   const spotFor = (by: Mm, index: number) => {
     const moved = (r: Rect): Rect => ({ ...r, y0: r.y0 - by, y1: r.y1 - by });
-    const spot = probeSpot(machine, { ...blank, height: Math.min(blank.height - by, reach) }, [...partRects, ...tilePinRects].map(moved));
-    if (!spot) tileWarnings.push({ code: 'blankTooSmall', message: 'There is no uncut spot on the blank for the probe plate.' });
+    const hosts = whole.placements.map((p, n): ProbePart => {
+      const host = probeHost(laid.get(p.partId)!, p.origin, p.turned, p.mirrored, p.mirrored ? 'B' : 'A');
+      return { around: moved(partRects[n]!), host: host && { inner: moved(host.inner), cut: host.cut.map(moved) } };
+    });
+    const spot = probeSpot(machine, { ...blank, height: Math.min(blank.height - by, reach) }, tilePinRects.map(moved), hosts);
+    if (!spot) tileWarnings.push({ code: 'blankTooSmall', message: NO_PROBE_SPOT });
     else if (spot.note) tileWarnings.push({ code: 'probeSpotMoved', message: `Setup ${index}: the probe spot is ${spot.note}.` });
     return spot ?? { at: { x: half, y: half } };
   };

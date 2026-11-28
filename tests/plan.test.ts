@@ -1,3 +1,4 @@
+import { arrangementOf } from './arrangement';
 import { describe, expect, it } from 'vitest';
 import { buildJob } from '@/job/buildJob';
 import { buildChecklist } from '@/job/checklist';
@@ -20,7 +21,7 @@ const planFor = (project: Project, s = shop) => {
     ...plan,
     blank: first.size,
     minimumBlank: first.minimum,
-    layout: { arrangement: first.arrangement, edgeMargin: first.edgeMargin, stock: plan.stock },
+    layout: { arrangement: arrangementOf(first), edgeMargin: first.edgeMargin, stock: plan.stock },
     setups: first.setups,
   };
 };
