@@ -760,8 +760,16 @@ const setCabinetSink = (on: boolean) => {
   if (on) {
     cabinet.value.sink = newSink(cabinet.value);
     giveSinkTop();
-  } else delete cabinet.value.sink;
+  } else delete storedSelf.value?.sink;
 };
+/**
+ * Takes a lone cabinet's countertop away. On the stored cabinet: the resolved one only reads through to it, so a
+ * `delete` there would leave the top where it is.
+ */
+function takeTopOff() {
+  const stored = storedSelf.value;
+  if (!run.value && stored?.top && !stored.top.own) delete stored.top;
+}
 /** The kinds offered: every one. */
 const sinkMounts = computed(() => SINK_MOUNTS);
 /** Another kind: its sizes start again as that kind's; where it sits and its faucet stay. */
@@ -774,10 +782,12 @@ const setSinkMount = (mount: SinkMount) => {
   if (mount === 'farmhouse' && !farmhouseRow(cabinet.value)) applyCabinetLayout(store.project!, cabinet.value, 'drawerOverDoors');
   // Set in a top, it needs one; a bought top with its sink is the top, in place of a lone cabinet's own countertop.
   if (mount !== 'integrated') giveSinkTop();
-  else if (!run.value && cabinet.value.top && !cabinet.value.top.own) delete cabinet.value.top;
+  else takeTopOff();
 };
 /** Whether the sink's warning is that no top lies over it, which a button then puts right. */
 const sinkWantsTop = computed(() => sinkProblemList.value.some((w) => w.startsWith('No top lies over')));
+/** Whether its warning is of a countertop of the cabinet's own under a top with its sink in it, which a button takes off. */
+const sinkHasSpareTop = computed(() => !run.value && !!cabinet.value.top && !cabinet.value.top.own && sinkProblemList.value.some((w) => w.includes('another top lies over it')));
 const SINK_SHAPES = [
   { title: 'Square or rectangle', value: 'rectangle' },
   { title: 'Round or oval', value: 'oval' },
@@ -890,7 +900,7 @@ function setFrameOverhang(end: 'left' | 'right', value: Length | null) {
   if (value) own[end] = value;
   else delete own[end];
   if (own.left || own.right) cabinet.value.frameOverhang = own;
-  else delete cabinet.value.frameOverhang;
+  else delete storedSelf.value?.frameOverhang;
 }
 function setCornerJoint(joint: string) {
   if (!run.value?.top) return;
@@ -2358,6 +2368,7 @@ function notes(part: Part): string[] {
           </div>
           <v-alert v-for="w in sinkProblemList" :key="w" type="warning" variant="tonal" density="compact" class="mt-2" data-test="sink-problem">{{ w }}</v-alert>
           <v-btn v-if="sinkWantsTop" size="small" variant="tonal" color="primary" class="mt-2" data-test="sink-give-top" @click="giveSinkTop">{{ run ? 'Give its run a top' : 'Give it a countertop' }}</v-btn>
+          <v-btn v-if="sinkHasSpareTop" size="small" variant="tonal" color="primary" class="mt-2" data-test="sink-take-top" @click="takeTopOff">Take that top off</v-btn>
           <HelpText>
             The sink is the cabinet's: it is set in whatever top lies over the cabinet (the run's, its own, an island's), with or
             without a room. Its sizes are the maker's, outside: the rim of a drop-in, the bowl of an undermount. A drop-in's opening
