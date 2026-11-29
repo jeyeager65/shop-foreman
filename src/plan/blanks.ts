@@ -9,7 +9,8 @@
  * blank, and is never turned across it unless the user said it may lie either way. A part with no grain (MDF)
  * may be turned freely.
  */
-import { baseId } from '@/design/tags';
+import { baseId, cabinetIdOf } from '@/design/tags';
+import { BATCH_KINDS, batchKindOf } from '@/job/batch';
 import type { Id, MachineProfile, Mm, Operation, Part, PieceChoice, PlanChoices, PlannedBlank, Project, Shop } from '@/model';
 import { nominalText } from '@/units';
 import { heldBlanks, heldSize } from './held';
@@ -114,9 +115,25 @@ function wholeWays(parts: Part[], grained: boolean, stock: Size, grain: 'long' |
 /** The parts that need a quarter turn for their grain to run along this axis of the machine. */
 const acrossGrain = (parts: Part[], axis: 'x' | 'y') => new Set(parts.filter((p) => p.grain === (axis === 'y' ? 'width' : 'height')).map((p) => p.id));
 
-/** The grouping and the packing, shared by the plan's blanks and by what a smaller border would save. */
-function nester(project: Project, shop: Shop, machine: MachineProfile, operations: Operation[], parts: Part[], stock: Size) {
+/**
+ * Which group a part is packed with (`PlanChoices.grouping`), as a number in the order the groups are cut: its
+ * cabinet's place in the project, or its kind's. Nothing when the packing is the tightest.
+ */
+function groupRank(project: Project, parts: Part[]): ((part: Part) => number) | undefined {
+  const grouping = project.plan.grouping;
+  if (grouping === 'kind') return (part) => BATCH_KINDS.findIndex((k) => k.value === batchKindOf(part));
+  if (grouping !== 'cabinet') return undefined;
+  const owner = cabinetIdOf(project);
+  // In the order the cabinets' parts come: a part of no cabinet goes last.
+  const places = new Map<Id | undefined, number>();
+  for (const part of parts) if (!places.has(owner(part.id))) places.set(owner(part.id), places.size);
+  return (part) => places.get(owner(part.id)) ?? places.size;
+}
+
+/** The grouping and the packing, shared by the plan's blanks and by what a smaller border would save. `grouped`: false packs the tightest whatever the project says. */
+function nester(project: Project, shop: Shop, machine: MachineProfile, operations: Operation[], parts: Part[], stock: Size, grouped = true) {
   const order = new Map(parts.map((p, i) => [p.id, i]));
+  const rank = grouped ? groupRank(project, parts) : undefined;
   const inOrder = (list: Part[]) => [...list].sort((a, b) => order.get(a.id)! - order.get(b.id)!);
 
   const groups: Group[] = [];
@@ -250,11 +267,17 @@ function nester(project: Project, shop: Shop, machine: MachineProfile, operation
     for (let index = free(0); left.length > 0; index = free(index + 1)) {
       const piece = pieceAt(index);
       let fit: Fit | null = null;
-      for (const part of [...left]) {
-        const grown = fitOn(group, [...(fit?.parts ?? []), part], piece, false, true);
-        if (!grown) continue;
-        fit = grown;
-        left.splice(left.indexOf(part), 1);
+      // Group by group where the parts are kept together: the next group comes onto this piece only once the one
+      // before it is all placed, so a group starts where the last ended and none is scattered ahead of its turn.
+      for (;;) {
+        const turn = rank ? Math.min(...left.map(rank)) : undefined;
+        for (const part of left.filter((p) => !rank || rank(p) === turn)) {
+          const grown = fitOn(group, [...(fit?.parts ?? []), part], piece, false, true);
+          if (!grown) continue;
+          fit = grown;
+          left.splice(left.indexOf(part), 1);
+        }
+        if (!rank || !left.length || left.some((p) => rank(p) === turn)) break;
       }
       if (!fit) {
         // A piece of the user's own that none of what is left fits is passed over, and said.
@@ -273,7 +296,7 @@ function nester(project: Project, shop: Shop, machine: MachineProfile, operation
     // Each blank's parts are settled: laid out again with every order tried, for the smallest blank.
     const settled = bins.map((bin) => (bin.fit.fits && bin.fit.parts.length > 1 ? { ...bin, fit: fitOn(group, bin.fit.parts, pieceAt(bin.index)) ?? bin.fit } : bin));
     // In job order, where the user chose nothing; where a piece was chosen, in the order of the pieces.
-    const chosen = taken.size > 0 || pieces.some((p) => p && (p.size || p.border));
+    const chosen = !!rank || taken.size > 0 || pieces.some((p) => p && (p.size || p.border));
     return { bins: chosen ? settled : settled.sort((a, b) => order.get(a.fit.parts[0]!.id)! - order.get(b.fit.parts[0]!.id)!), unused };
   };
 
@@ -524,4 +547,16 @@ export function takeLeftoverOffer(plan: PlanChoices, offer: LeftoverOffer): void
     else delete piece.grain;
     piece.leftover = true;
   });
+}
+
+/**
+ * What keeping the parts in groups costs: how many pieces of stock the job takes as it is packed, and how many
+ * the tightest packing would take. Nothing when the packing is the tightest, or a layout is held. Only asked on Plan.
+ */
+export function groupingCost(project: Project, shop: Shop, machine: MachineProfile, operations: Operation[], parts: Part[], stock: Size, blanks: PlannedBlank[]): { grouped: number; tightest: number } | undefined {
+  if (!project.plan.grouping || heldBlanks(project.plan).length) return undefined;
+  const { groups, nest } = nester(project, shop, machine, operations, parts, stock, false);
+  // Packed in full, as the plan's own blanks are: a quick count can come out a piece over.
+  const tightest = groups.reduce((sum, group) => sum + nest(group, project.plan.pieces?.[group.key] ?? []).bins.length, 0);
+  return { grouped: blanks.length, tightest };
 }

@@ -1,6 +1,6 @@
 import type { MachineProfile, Operation, Part, PartPlan, PlanWarning, Project, ResolvedPlan, Shop } from '@/model';
 import { hungProject } from '@/design';
-import { type BorderOffer, type LeftoverOffer, borderOffers as offersFor, leftoverOffers as leftoversFor, planBlanks } from './blanks';
+import { type BorderOffer, type LeftoverOffer, groupingCost as costFor, borderOffers as offersFor, leftoverOffers as leftoversFor, planBlanks } from './blanks';
 import { pieceChoice } from './pieces';
 import { sheetBreakdown } from './sheets';
 import { resolveOperations } from './operations';
@@ -67,6 +67,13 @@ function cncWork(project: Project, shop: Shop, parts: Part[], others: Part[]): C
 export function borderOffers(project: Project, shop: Shop, parts: Part[], others: Part[], plan: Pick<ResolvedPlan, 'blanks'>): BorderOffer[] {
   const { machine, stock, onCnc, resolved } = cncWork(project, shop, parts, others);
   return offersFor(project, shop, machine, resolved, onCnc, stock, plan.blanks);
+}
+
+/** What keeping the parts in groups costs in pieces of stock (`PlanChoices.grouping`): for Plan to say. */
+export function groupingCost(project: Project, shop: Shop, parts: Part[], others: Part[], plan: Pick<ResolvedPlan, 'blanks'>): { grouped: number; tightest: number } | undefined {
+  if (!project.plan.grouping) return undefined;
+  const { machine, stock, onCnc, resolved } = cncWork(project, shop, parts, others);
+  return costFor(project, shop, machine, resolved, onCnc, stock, plan.blanks);
 }
 
 /**

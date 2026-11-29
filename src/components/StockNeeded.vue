@@ -14,7 +14,7 @@ import LengthField from '@/components/LengthField.vue';
 import PanelTitle from '@/components/PanelTitle.vue';
 import PieceFields from '@/components/PieceFields.vue';
 import SheetDiagrams from '@/components/SheetDiagrams.vue';
-import { jobBorderOffers, jobLeftoverOffers, repackJob } from '@/job/buildJob';
+import { jobBorderOffers, jobGroupingCost, jobLeftoverOffers, repackJob } from '@/job/buildJob';
 import type { Length, PlannedBlank, Setup } from '@/model';
 import { partTitle } from '@/design/tags';
 import { type BorderOffer, type LeftoverOffer, removePiece, setupFaces, takeBorderOffer, takeLeftoverOffer } from '@/plan';
@@ -75,8 +75,50 @@ const pieceWords = (b: PlannedBlank) => {
     b.piece.leftover ? 'a leftover' : b.piece.own ? 'your piece' : '',
     Math.abs(b.edgeMargin - usual) > 1e-6 ? `${mm.value(b.edgeMargin)} border` : '',
     b.whole ? `the parts take its front ${inches.value(b.minimum.height)}` : '',
+    `${yieldOf(b)}% parts`,
   ].filter(Boolean).join(', ');
 };
+
+/** How much of a blank is parts, by area (each part as its rectangle), in whole percent. */
+const partArea = (b: PlannedBlank) => b.partIds.reduce((sum, id) => { const part = allParts.value.find((p) => p.id === id); return sum + (part ? part.size.width * part.size.height : 0); }, 0);
+const yieldOf = (b: PlannedBlank) => Math.round((100 * partArea(b)) / (b.size.width * b.size.height));
+/** The job's yield in a line: the parts' share of what goes on the machine, and of the sheets bought. */
+const yieldWords = computed(() => {
+  const all = blanks.value;
+  if (!all.length) return '';
+  const parts = all.reduce((sum, b) => sum + partArea(b), 0);
+  const onMachine = all.reduce((sum, b) => sum + b.size.width * b.size.height, 0);
+  const bought = (plan.value?.sheets ?? []).reduce((sum, s) => sum + (s.sheet ? s.sheets.length * s.sheet.width * s.sheet.height : 0), 0);
+  const sheets = (plan.value?.sheets ?? []).reduce((sum, s) => sum + s.sheets.length, 0);
+  const pct = (of: number) => Math.round((100 * parts) / of);
+  return `Parts are ${pct(onMachine)}% of the stock put on the machine${bought && !plan.value?.sheets.some((s) => s.loose.length) ? `, and ${pct(bought)}% of the ${sheets === 1 ? 'sheet' : `${sheets} sheets`} bought` : ''}.`;
+});
+
+/** What is kept together on the stock, and what that costs in pieces. */
+const GROUPINGS = [
+  { title: 'Tightest: least stock', value: 'tightest' },
+  { title: 'Cabinet by cabinet: cut and build one at a time', value: 'cabinet' },
+  { title: 'By kind of part: cases, then frames, drawer boxes, fronts', value: 'kind' },
+];
+function setGrouping(value: string) {
+  const p = store.project?.plan;
+  if (!p) return;
+  if (value === 'cabinet' || value === 'kind') p.grouping = value;
+  else delete p.grouping;
+}
+const groupingWords = computed(() => {
+  const job = store.job.job;
+  const project = store.project;
+  if (!props.editable || !job || !project?.plan.grouping) return '';
+  try {
+    const cost = jobGroupingCost(project, store.jobShop, job);
+    if (!cost) return held.value ? 'It takes effect when you repack what is not cut.' : '';
+    const pieces = (n: number) => (n === 1 ? '1 piece' : `${n} pieces`);
+    return cost.grouped > cost.tightest ? `Kept together, the parts take ${pieces(cost.grouped)} of stock; the tightest packing takes ${cost.tightest}.` : `Kept together, the parts take no more stock than the tightest packing: ${pieces(cost.grouped)}.`;
+  } catch {
+    return '';
+  }
+});
 
 /** Where a smaller border would save a piece of stock: asked only where the pieces can be changed. */
 const offers = computed<BorderOffer[]>(() => {
@@ -269,8 +311,20 @@ function setGrain(grain: 'long' | 'short') {
       {{ unusedWords(u) }}
       <v-btn v-if="editable" variant="text" size="small" @click="dropPiece(u)">Take it away</v-btn>
     </div>
+    <div v-if="yieldWords" class="text-body-2 text-medium-emphasis mt-3" data-test="yield">{{ yieldWords }}</div>
     <SheetDiagrams :sheets="plan.sheets" />
     <template v-if="editable && choice">
+      <v-select
+        :model-value="store.project?.plan.grouping ?? 'tightest'"
+        :items="GROUPINGS"
+        label="Keep together on the stock"
+        density="compact"
+        hide-details
+        class="mt-4 grouping"
+        data-test="grouping"
+        @update:model-value="setGrouping($event)"
+      />
+      <div v-if="groupingWords" class="text-body-2 text-medium-emphasis mt-1" data-test="grouping-cost">{{ groupingWords }}</div>
       <div class="text-body-2 mt-4 mb-2">
         The usual piece I put on the machine{{ ownStock ? ' (as measured)' : ' (nominal sheet from the machine profile; planned a saw cut shorter)' }}
       </div>
@@ -354,6 +408,9 @@ function setGrain(grain: 'long' | 'short') {
 }
 .stock-fields {
   max-width: 420px;
+}
+.grouping {
+  max-width: 520px;
 }
 .offer {
   padding: 8px 12px;

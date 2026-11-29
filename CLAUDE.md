@@ -86,6 +86,10 @@ Ask before making product decisions.
   (`nesting.edgeMargin`, or the piece's own): where a smaller one would save a piece, or keep a part within the
   usual piece, Plan offers it (`borderOffers`) and the user takes it. A part with grain lies with the piece's
   unless the user said it may lie either way (`PartChoice.anyGrain`).
+- Parts may be kept together on the stock (`PlanChoices.grouping`, Plan's stock card): cabinet by cabinet, or by
+  kind of part (`BATCH_KINDS`' order). A group comes onto a piece only once the one before it is all placed, so it
+  starts where the last ended (`groupRank`, `nest`); Plan says what that costs beside the tightest packing
+  (`groupingCost`), and each blank's and the job's yield.
 - A blank is marked cut one at a time (`markBlanksCut`, `BlankCutMark.vue`, on Plan and on Cut) or all at once.
   From the first one cut the job's layout is kept (`PlanChoices.held`, by batch; `src/plan/held.ts`): a cut blank
   for good, the others until the user repacks what is not cut (`repackJob`, asked first). A kept layout is a

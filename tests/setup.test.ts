@@ -109,7 +109,7 @@ describe('app screens', () => {
     expect(cabinetPlan).not.toContain('not built yet');
     // The blanks are one list, a row each, with the setups behind the row; the rows of cuts are grouped by what they are cut into.
     expect(cabinetPlan).toContain('Blanks: 5 pieces of stock');
-    expect(cabinetPlan).toContain('· 3/4" Plywood, 1 of 2Left sideInside face up');
+    expect(cabinetPlan).toMatch(/· 3\/4" Plywood, 1 of 2 · \d+% partsLeft sideInside face up/);
     expect(cabinetPlan).toContain('Setup 1 · Inside face up · case: shelf-pin holes, case: hinge plate holes, case: back rabbet, case: cutout');
     expect(cabinetPlan).toContain('Case · 4 operations');
     expect(cabinetPlan).toContain('Back rabbet InsideCNCCut withCut with1/4" end mill (6.35 mm)');

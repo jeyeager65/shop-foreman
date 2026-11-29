@@ -46,6 +46,12 @@ export interface PlanChoices {
   /** The batch in hand: Plan, Cut and Build work from it. Left out: everything, the whole project as one job. `left`: what is not yet cut. */
   batchId?: Id;
   /**
+   * What is kept together on the stock, at some cost in stock: `cabinet`, each cabinet's parts, one cabinet after
+   * another, so that they can be cut and built one at a time; `kind`, each kind of part (cases, then face frames,
+   * drawer boxes, fronts...). A group starts on the piece the one before it ended on. Left out: the tightest packing.
+   */
+  grouping?: 'cabinet' | 'kind';
+  /**
    * The blanks as they were laid out when the first of them was marked cut, by batch (its id, or `all`): a cut
    * blank for good, the others until the user repacks. Left out: every blank is laid out afresh from the design.
    */
