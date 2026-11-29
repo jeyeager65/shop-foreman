@@ -67,7 +67,7 @@ describe('app screens', () => {
     host.querySelector<HTMLElement>('[data-test="take-border-offer"]')!.click();
     await settle();
     expect(host.textContent).not.toContain('its parts go on one piece');
-    expect(host.textContent).toContain('Fits the parts with a border of 16 mm');
+    expect(host.textContent).toContain('packed from its front-left corner with a border of 16 mm');
 
     const make = await go('/make');
     expect(make).toContain('doors-setup-1-back.gcode');

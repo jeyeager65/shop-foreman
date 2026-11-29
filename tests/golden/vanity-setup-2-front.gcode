@@ -3,7 +3,7 @@
 (Shop Foreman)
 (LowRider 3 - X0 Y0 at the front-left corner of the stock, Z0 at the top of the stock)
 (CNCSIM 1 UNITS=mm)
-(Stock: XMIN=0 XMAX=606.425 YMIN=0 YMAX=698.5 ZMIN=-19 ZMAX=0)
+(Stock: XMIN=0 XMAX=606.425 YMIN=0 YMAX=1216.025 ZMIN=-19 ZMAX=0)
 (ToolDef 1: SHAPE=flat D=6.35 FLUTES=1 NAME=1/4" end mill)
 (ToolDef 2: SHAPE=flat D=3.175 FLUTES=1 NAME=1/8" end mill)
 (ToolDef 3: SHAPE=vbit D=12.7 ANGLE=60 TIP=0 FLUTES=2 LEN=11 NAME=60 deg V-bit)

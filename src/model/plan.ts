@@ -9,8 +9,16 @@ export interface PlanChoices {
   strategy: 'fastest' | 'fewestBitChanges';
   blank: {
     materialId: Id;
-    /** The usual piece of stock put on the machine: every blank is cut from one, but where it has a piece of its own (`pieces`). Default: the machine profile's sheet. */
+    /**
+     * The usual piece of stock put on the machine: every blank is one, whole, but where it has a piece of its own
+     * (`pieces`) or the machine does not take it whole (the blank is then cut from it). Default: the machine profile's sheet.
+     */
     stock?: { width: Length; height: Length };
+    /**
+     * Which side of the usual piece its grain runs along. Left out: the longer (a 24" x 48" ripped from a sheet).
+     * `short`: a piece cut across a sheet, as a 32" x 48" from a 4 x 8, whose grain runs along its 32".
+     */
+    grain?: 'long' | 'short';
   };
   /**
    * What is put on the machine where it is not the usual piece with the usual border: by batch and material
@@ -54,8 +62,10 @@ export interface HeldBlank {
   /** Which of its material's pieces it is (`pieceKey`, and the piece's place in `PlanChoices.pieces`). */
   key: string;
   index: number;
-  /** A piece of the user's own, whole; or the smallest blank that worked. */
+  /** A piece of the user's own. */
   own: boolean;
+  /** It went on the machine whole, the usual piece or the user's own; left out, it was cut to size. */
+  whole?: boolean;
   materialId: Id;
   size: { width: Mm; height: Mm };
   minimum: { width: Mm; height: Mm };
@@ -306,10 +316,12 @@ export interface PlannedBlank {
   /** The blank as it lies on the machine: X, Y and measured thickness. */
   size: { width: Mm; height: Mm; thickness: Mm };
   /**
-   * The smallest blank its parts, flip pins and probe spot fit on, within the usual piece. On a piece of the
-   * user's own: the piece's width, and how much of its length the parts take from its front.
+   * On a piece that goes on the machine whole (`whole`): its width, and how much of its length the parts take
+   * from its front. On a blank cut from a piece: the smallest blank its parts, flip pins and probe spot fit on.
    */
   minimum: { width: Mm; height: Mm };
+  /** The blank is a piece of stock as it is, the usual one or the user's own: what is behind the parts is left over. Left out: it is cut to size. */
+  whole?: boolean;
   /** The border kept clear of parts at the blank's edges. Where each part lies is in its setups. */
   edgeMargin: Mm;
   /** Where the user's choice for it is stored (`PlanChoices.pieces[key][index]`), and whether it is a piece of the user's own. */

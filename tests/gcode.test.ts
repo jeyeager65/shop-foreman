@@ -113,7 +113,7 @@ describe.each(job.files)('post rules: $name', (file) => {
 
   it('writes Stock and ToolDef comments before any motion', () => {
     const firstMove = texts.findIndex((t) => /^G[0-3]\b/.test(t));
-    const stock = texts.indexOf('(Stock: XMIN=0 XMAX=606.425 YMIN=0 YMAX=698.5 ZMIN=-19 ZMAX=0)');
+    const stock = texts.indexOf('(Stock: XMIN=0 XMAX=606.425 YMIN=0 YMAX=1216.025 ZMIN=-19 ZMAX=0)');
     expect(stock).toBeGreaterThan(-1);
     expect(stock).toBeLessThan(firstMove);
     const defs = texts.filter((t) => t.startsWith('(ToolDef '));
@@ -267,7 +267,7 @@ describe.each(job.files)('cnc-gcode-tools parses $name', (file) => {
 
   it('reads the stock and a ToolDef for every bit that cuts', () => {
     expect(parser.simMeta.units).toBe('mm');
-    expect(parser.simMeta.stock).toEqual({ xmin: 0, xmax: 606.425, ymin: 0, ymax: 698.5, zmin: -19, zmax: 0 });
+    expect(parser.simMeta.stock).toEqual({ xmin: 0, xmax: 606.425, ymin: 0, ymax: 1216.025, zmin: -19, zmax: 0 });
     const cutting = new Set(parser.segments.filter((s) => s.type === 'cut').map((s) => s.toolNumber));
     expect(cutting.size).toBe(file.name.includes('front') ? 3 : 1);
     for (const n of cutting) expect(parser.simMeta.tools.has(n)).toBe(true);
@@ -288,7 +288,7 @@ describe.each(job.files)('cnc-gcode-tools parses $name', (file) => {
         expect(p.x).toBeGreaterThanOrEqual(0);
         expect(p.x).toBeLessThanOrEqual(606.425);
         expect(p.y).toBeGreaterThanOrEqual(0);
-        expect(p.y).toBeLessThanOrEqual(698.5);
+        expect(p.y).toBeLessThanOrEqual(1216.025);
       }
     }
   });

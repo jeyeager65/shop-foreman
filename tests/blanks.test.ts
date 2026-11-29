@@ -73,9 +73,12 @@ describe('the frameless reference cabinet on its blanks', () => {
   it('fixes the known gap: the 23-7/8" drawer front fits the 24" x 48" sheet, turned beside a door', () => {
     expect(job.plan.warnings.some((w) => ['stockTooSmall', 'outsideCuttingArea', 'blankTooSmall'].includes(w.code))).toBe(false);
     const [first] = blanks;
-    expect([first!.size.width, first!.size.height].map(frac)).toEqual(['20-7/8"', '25-7/8"']);
+    // The 24" x 48" piece goes on whole (a saw cut short each way); the parts take its front 25-7/8".
+    expect(first!.whole).toBe(true);
+    expect([first!.size.width, first!.size.height].map(frac)).toEqual(['23-7/8"', '47-7/8"']);
+    expect(frac(first!.minimum.height)).toBe('25-7/8"');
     const front = first!.setups[1]!;
-    // MDF has no grain: the layout turns the drawer front on end, since the blank comes out smaller for it.
+    // MDF has no grain: the layout turns the drawer front on end, since less of the piece is used for it.
     expect(front.placements.map((p) => [p.partId, p.turned])).toEqual([
       ['doors-1/door-left', false],
       ['drawer-1/front', true],
@@ -91,7 +94,10 @@ describe('the frameless reference cabinet on its blanks', () => {
       expect(Math.max(b.size.width, b.size.height)).toBeLessThanOrEqual(long + 1e-6);
       expect(Math.min(b.size.width, b.size.height)).toBeLessThanOrEqual(short + 1e-6);
       expect(b.size.width).toBeLessThanOrEqual(len('34"').mm);
-      expect(b.minimum).toEqual({ width: b.size.width, height: b.size.height });
+      // Each is the usual piece, whole: what the parts take of it is no more than its length.
+      expect(b.whole).toBe(true);
+      expect(b.minimum.width).toBe(b.size.width);
+      expect(b.minimum.height).toBeLessThanOrEqual(b.size.height);
     }
   });
 
@@ -281,8 +287,8 @@ describe('the face frame reference cabinet on its blanks', () => {
       ['3/4" Plywood, 2 of 2', 1],
       ['1/2" Plywood', 4],
     ]);
-    // The drawer front on end, the two doors beside it: one row.
-    expect(arrangementOf(job.plan.blanks[0]!)).toBe('row');
+    // On the 24" piece, whole: the two doors turned, one behind the other, and the drawer front behind them.
+    expect(arrangementOf(job.plan.blanks[0]!)).toBe('column');
     expect(job.files).toHaveLength(5);
   });
 
@@ -309,13 +315,13 @@ describe('the face frame reference cabinet on its blanks', () => {
 
 describe('one blank or several', () => {
   it("uses a piece of the user's own for the blank it is given to, whole", () => {
+    // The second piece of 3/4" plywood is the user's; every other blank is the usual piece.
     const own = createVanityProject();
     own.plan.pieces = { 'all|mdf-3-4': [{ size: { width: len('28"'), height: len('30"') } }] };
     const one = buildJob(own, lowRiderJobShop()).plan.blanks;
     expect(one).toHaveLength(1);
     expect([one[0]!.size.width, one[0]!.size.height].map(frac)).toEqual(['28"', '30"']);
 
-    // The second piece of 3/4" plywood is the user's; every other blank is still the smallest that works.
     const { job } = jobFor('frameless', (project) => {
       project.plan.pieces = { 'all|plywood-3-4': [{}, { size: { width: len('28"'), height: len('40"') } }] };
     });
@@ -325,7 +331,7 @@ describe('one blank or several', () => {
       { key: 'all|plywood-3-4', index: 1, own: true },
     ]);
     expect([plywood[1]!.size.width, plywood[1]!.size.height].map(frac)).toEqual(['28"', '40"']);
-    for (const b of job.plan.blanks.filter((x) => !x.piece.own)) expect(b.size).toMatchObject(b.minimum);
+    for (const b of job.plan.blanks.filter((x) => !x.piece.own)) expect([b.size.width, b.size.height].map(frac)).toEqual(['23-7/8"', '47-7/8"']);
   });
 
   it('does not turn a part across the grain to make it fit: it gets a blank that says the stock is too small', () => {

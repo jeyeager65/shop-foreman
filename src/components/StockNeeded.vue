@@ -70,7 +70,11 @@ const mm = computed(() => store.cncLength);
 /** A blank's size in a few words: a piece of the user's own, a border of its own. */
 const pieceWords = (b: PlannedBlank) => {
   const usual = machine.value ? (machine.value.nesting.edgeMargin ?? b.edgeMargin) : b.edgeMargin;
-  return [b.piece.own ? 'your piece' : '', Math.abs(b.edgeMargin - usual) > 1e-6 ? `${mm.value(b.edgeMargin)} border` : ''].filter(Boolean).join(', ');
+  return [
+    b.piece.own ? 'your piece' : '',
+    Math.abs(b.edgeMargin - usual) > 1e-6 ? `${mm.value(b.edgeMargin)} border` : '',
+    b.whole ? `the parts take its front ${inches.value(b.minimum.height)}` : '',
+  ].filter(Boolean).join(', ');
 };
 
 /** Where a smaller border would save a piece of stock: asked only where the pieces can be changed. */
@@ -127,12 +131,19 @@ function setStock(key: 'width' | 'height', value: Length | null) {
 function useProfileStock() {
   if (choice.value) delete choice.value.stock;
 }
+/** Asked only where the job has a material with grain. */
+const anyGrain = computed(() => blanks.value.some((b) => materialOf(b.materialId)?.hasGrain));
+function setGrain(grain: 'long' | 'short') {
+  if (!choice.value) return;
+  if (grain === 'long') delete choice.value.grain;
+  else choice.value.grain = grain;
+}
 </script>
 
 <template>
   <v-card v-if="plan && material" class="pa-5" :variant="blank ? 'tonal' : undefined" :color="blank ? 'primary' : undefined">
     <template v-if="blank">
-      <div class="label">{{ blank.piece.own ? 'Stock: your piece' : 'Stock needed (smallest that works)' }}</div>
+      <div class="label">{{ blank.piece.own ? 'Stock: your piece' : blank.whole ? 'Stock: the usual piece' : 'Stock needed (smallest that works)' }}</div>
       <div class="size">{{ inches(blank.size.width) }} × {{ inches(blank.size.height) }}</div>
       <div class="material">
         {{ inches(material.nominalThickness.mm) }} {{ material.name }}, one piece<template v-if="arrangement"> · {{ arrangement.toLowerCase() }}</template>
@@ -141,8 +152,9 @@ function useProfileStock() {
         {{ mm(Math.round(blank.size.width)) }} × {{ mm(Math.round(blank.size.height)) }} · width (X) × depth (Y) on the machine · measured
         {{ mm(material.measuredThickness.mm) }} thick<template v-if="unmeasured"> (placeholder: measure your sheet before cutting)</template>
       </div>
-      <div v-if="blank.piece.own" class="text-body-2 mt-1">
-        The parts are packed from its front-left corner with a border of {{ mm(blank.edgeMargin) }}.
+      <div v-if="blank.whole" class="text-body-2 mt-1">
+        The parts are packed from its front-left corner with a border of {{ mm(blank.edgeMargin) }}<template v-if="!blank.piece.own && !ownStock && machine">
+          (a {{ inches(machine.defaultSheet.x.mm) }} × {{ inches(machine.defaultSheet.y.mm) }} sheet less the saw cuts)</template>.
       </div>
       <div v-else-if="stock" class="text-body-2 mt-1">
         Cut from stock up to {{ inches(stock.width) }} × {{ inches(stock.height) }}<template v-if="!ownStock && machine">
@@ -199,10 +211,10 @@ function useProfileStock() {
         </div>
       </div>
       <div v-if="stock" class="text-caption text-medium-emphasis mt-3">
-        Each is the smallest that works, cut from stock up to {{ inches(stock.width) }} × {{ inches(stock.height) }}<template v-if="!ownStock && machine">
-          (a {{ inches(machine.defaultSheet.x.mm) }} × {{ inches(machine.defaultSheet.y.mm) }} sheet less the saw cuts)</template>, with
-        room for the border round the parts, the flip pins and the probe spot, unless it is a piece of your own.
-        Click a blank for its setups<template v-if="editable"> and its piece</template>.
+        Each is the usual piece, {{ inches(stock.width) }} × {{ inches(stock.height) }}<template v-if="!ownStock && machine">
+          (a {{ inches(machine.defaultSheet.x.mm) }} × {{ inches(machine.defaultSheet.y.mm) }} sheet less the saw cuts)</template>, put on the
+        machine whole with its parts packed from its front-left corner, unless it has a piece of its own; one the machine
+        does not take whole is cut to the smallest blank that works. Click a blank for its setups<template v-if="editable"> and its piece</template>.
       </div>
     </template>
     <div v-if="held" class="offer text-body-2 mt-3" data-test="held-layout">
@@ -255,6 +267,14 @@ function useProfileStock() {
         </v-col>
       </v-row>
       <v-btn v-if="ownStock" variant="text" size="small" class="mb-2" @click="useProfileStock">Use the machine profile's sheet</v-btn>
+      <div v-if="anyGrain" class="d-flex align-center flex-wrap ga-2 mt-1 text-body-2" data-test="usual-grain">
+        <span>Its grain runs along its</span>
+        <v-btn-toggle :model-value="choice.grain ?? 'long'" mandatory divided density="compact" variant="outlined" @update:model-value="setGrain($event)">
+          <v-btn value="long" size="small" data-test="usual-grain-long">Longer side</v-btn>
+          <v-btn value="short" size="small" data-test="usual-grain-short">Shorter side</v-btn>
+        </v-btn-toggle>
+        <span class="text-medium-emphasis">A piece cut across a sheet (32" × 48" from a 4 × 8) has its grain along its shorter side.</span>
+      </div>
     </template>
   </v-card>
 </template>

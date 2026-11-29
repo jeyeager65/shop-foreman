@@ -39,7 +39,8 @@ describe("a piece of the user's own", () => {
     expect(blank!.minimum.height).toBeLessThan(len('72"').mm);
     const placed = blank!.setups.at(-1)!.placements;
     expect(Math.min(...placed.map((p) => p.origin.x))).toBeCloseTo(20, 6);
-    expect(Math.min(...placed.map((p) => p.origin.y))).toBeCloseTo(20, 6);
+    // The front-left corner is kept for the probe plate, which a side's rabbet leaves no room for: the first lies just behind it.
+    expect(Math.min(...placed.map((p) => p.origin.y))).toBeCloseTo(32, 6);
   });
 
   it('says which way its grain runs, and the parts lie with it: along its longer side unless said', () => {
@@ -79,10 +80,44 @@ describe("a piece of the user's own", () => {
     }
   });
 
-  it('only fills the piece it is given to: the next blank is cut from the usual piece', () => {
-    const { blanks } = sides([{ size: size('30"', '40"') }]);
+  it('only fills the piece it is given to: the next blank is the usual piece', () => {
+    const { blanks, job } = sides([{ size: size('30"', '40"') }]);
     expect(blanks.map((b) => [b.piece.index, b.piece.own, b.partIds.length])).toEqual([[0, true, 1], [1, false, 1]]);
-    expect(blanks[1]!.size).toMatchObject(blanks[1]!.minimum);
+    expect(blanks[1]!.whole).toBe(true);
+    expect([blanks[1]!.size.width, blanks[1]!.size.height]).toEqual([job.plan.stock.width, job.plan.stock.height]);
+  });
+});
+
+describe('the usual piece', () => {
+  const plywood = (grain?: 'long' | 'short') => {
+    const shop = createStarterShop();
+    const project = createBaseCabinetProject('frameless');
+    project.plan.blank.stock = size('32"', '48"');
+    if (grain) project.plan.blank.grain = grain;
+    return buildJob(project, shop).plan.blanks.filter((b) => b.materialId === PLYWOOD_3_4_ID);
+  };
+
+  it('goes on the machine whole, its parts packed from its front-left corner and the rest left behind them', () => {
+    const blanks = plywood();
+    expect(blanks).toHaveLength(2);
+    for (const b of blanks) {
+      expect(b.whole).toBe(true);
+      expect(b.piece.own).toBe(false);
+      expect([b.size.width, b.size.height]).toEqual([len('32"').mm, len('48"').mm]);
+      // A 34-1/2" side, with its grain along the piece's 48".
+      expect(b.grainAxis).toBe('y');
+      expect(b.minimum.height).toBeGreaterThan(len('34-1/2"').mm);
+      expect(b.minimum.height).toBeLessThan(len('40"').mm);
+    }
+  });
+
+  it('cut across a sheet has its grain along its shorter side: a 34-1/2" side does not lie along 32", and gets a blank as long as it needs', () => {
+    const blanks = plywood('short');
+    expect(blanks).toHaveLength(2);
+    for (const b of blanks) {
+      expect(b.whole).toBeUndefined();
+      expect(Math.max(b.size.width, b.size.height)).toBeGreaterThan(len('34-1/2"').mm);
+    }
   });
 });
 

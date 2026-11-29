@@ -87,9 +87,11 @@ describe("a job's blanks, packed", () => {
         expect(r.y1).toBeLessThanOrEqual(blank.size.height - blank.edgeMargin + 1e-6);
       }
       rects.forEach((a, i) => rects.slice(i + 1).forEach((b) => expect(apart(a, b)).toBeGreaterThanOrEqual(machine.nesting.partSpacing - 1e-6)));
-      // Flush: some part is against the left border, and the parts reach the right border (the blank is no wider than they need).
+      // Flush: some part is against the left border. A blank cut to size is no wider than its parts need; a piece
+      // that goes on whole has what is left behind its parts, and they take no more of its length than it has.
       expect(Math.min(...rects.map((r) => r.x0))).toBeCloseTo(blank.edgeMargin, 6);
-      expect(blank.size.width - Math.max(...rects.map((r) => r.x1))).toBeLessThan(blank.edgeMargin + 3.2);
+      if (!blank.whole) expect(blank.size.width - Math.max(...rects.map((r) => r.x1))).toBeLessThan(blank.edgeMargin + 3.2);
+      else expect(Math.max(...rects.map((r) => r.y1)) + blank.edgeMargin).toBeLessThanOrEqual(blank.minimum.height + 1e-6);
     }
   });
 });

@@ -3,7 +3,7 @@
 (Shop Foreman)
 (LowRider 3 - X0 Y0 at the front-left corner of the stock, Z0 at the top of the stock)
 (CNCSIM 1 UNITS=mm)
-(Stock: XMIN=0 XMAX=606.425 YMIN=0 YMAX=698.5 ZMIN=-19 ZMAX=0)
+(Stock: XMIN=0 XMAX=606.425 YMIN=0 YMAX=1216.025 ZMIN=-19 ZMAX=0)
 (ToolDef 1: SHAPE=flat D=6.35 FLUTES=1 NAME=1/4" end mill)
 G21 G90 G17 G94
 (Start: 1/4" end mill in the router, bit jogged to the front-left corner of the stock, router off)
@@ -477,7 +477,7 @@ G3 X303.162 Y15 Z-25 I-0.05 J0
 G3 X303.262 Y15 Z-25 I0.05 J0
 G0 Z5
 G0 Z5
-G0 X303.212 Y683.5
+G0 X303.212 Y1201.025
 G1 Z0
 G1 Z-3.125
 G0 Z1
@@ -501,9 +501,9 @@ G1 Z-21.875 F360
 G0 Z1
 G1 Z-21.375 F2400
 G1 Z-25 F360
-G1 X303.262 Y683.5
-G3 X303.162 Y683.5 Z-25 I-0.05 J0
-G3 X303.262 Y683.5 Z-25 I0.05 J0
+G1 X303.262 Y1201.025
+G3 X303.162 Y1201.025 Z-25 I-0.05 J0
+G3 X303.262 Y1201.025 Z-25 I0.05 J0
 G0 Z5
 (Finish queued moves, then home Z: all the way up)
 G4 P0

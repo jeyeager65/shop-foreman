@@ -78,7 +78,8 @@ describe('vanity plan', () => {
     expect(back!.pinHoles).toHaveLength(2);
     for (const pin of back!.pinHoles) expect(pin.x).toBeCloseTo(303.2125, 9);
     expect(back!.pinHoles[0]!.y).toBeCloseTo(15, 9);
-    expect(back!.pinHoles[1]!.y).toBeCloseTo(698.5 - 15, 9);
+    // The 24" x 48" piece goes on whole, a saw cut short: its rear pin is at its far end.
+    expect(back!.pinHoles[1]!.y).toBeCloseTo(47.875 * 25.4 - 15, 9);
     expect(front!.pinHoles).toEqual(back!.pinHoles);
     expect(plan.warnings.filter((w) => w.code === 'blankTooSmall')).toEqual([]);
   });
@@ -228,8 +229,10 @@ describe('plan choices', () => {
     const plan = planFor(clampedVanity());
     expect(plan.layout.arrangement).toBe('row');
     expect(plan.layout.edgeMargin).toBe(16);
+    // The piece, whole; the doors take its front 27-1/2".
     expect(plan.blank.width).toBeCloseTo(23.875 * 25.4, 6);
-    expect(plan.blank.height).toBeCloseTo(27.5 * 25.4, 6);
+    expect(plan.blank.height).toBeCloseTo(47.875 * 25.4, 6);
+    expect(plan.minimumBlank.height).toBeCloseTo(27.5 * 25.4, 6);
     expect(plan.blanks).toHaveLength(1);
     expect(plan.warnings.some((w) => w.code === 'blankTooSmall' || w.code === 'stockTooSmall')).toBe(false);
   });
@@ -237,8 +240,8 @@ describe('plan choices', () => {
   it('puts the doors one behind the other when the stock is narrow and long', () => {
     const plan = planFor(withStock('14"', '60"'));
     expect(plan.layout).toMatchObject({ arrangement: 'column', edgeMargin: 20 });
-    expect(plan.blank.width).toBeCloseTo(12.5 * 25.4, 6);
-    expect(plan.blank.height).toBeLessThanOrEqual(60 * 25.4);
+    expect(plan.blank.width).toBeCloseTo(14 * 25.4, 6);
+    expect(plan.blank.height).toBeCloseTo(60 * 25.4, 6);
     expect(plan.warnings.some((w) => w.code === 'blankTooSmall' || w.code === 'stockTooSmall')).toBe(false);
     for (const setup of plan.setups) {
       const [a, b] = setup.placements;

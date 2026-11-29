@@ -70,9 +70,12 @@ Ask before making product decisions.
   of everything cut into the face that is up, at any time in the setup (`probeSpot`, `probeHost`,
   `src/plan/setups.ts`). Parts are packed from that corner (`src/plan/pack.ts`); it is kept clear of parts only
   where no part has room for the plate.
-- What is put on the machine (`src/plan/blanks.ts`): a blank is the smallest that works, cut from the usual piece
-  (`plan.blank.stock`, or the machine's sheet), or a piece of the user's own, whole, with the way its grain runs
+- What is put on the machine (`src/plan/blanks.ts`): a blank is a piece of stock, whole (`PlannedBlank.whole`),
+  its parts packed from its front-left corner and what is behind them left over: the usual piece
+  (`plan.blank.stock`, or the machine's sheet; its grain along its longer side unless `plan.blank.grain` is
+  `short`, a piece cut across a sheet), or a piece of the user's own with the way its grain runs
   (`PlanChoices.pieces`, by batch and material, `pieceKey`; edited on Plan, `PieceFields.vue`, through `setPiece`).
+  Only a usual piece the machine does not take whole, or a part too big for it, gives a blank cut to size.
   A material's pieces are filled one after another. **The border at a piece's edges is never squeezed**
   (`nesting.edgeMargin`, or the piece's own): where a smaller one would save a piece, or keep a part within the
   usual piece, Plan offers it (`borderOffers`) and the user takes it. A part with grain lies with the piece's

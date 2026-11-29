@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
- * What is put on the machine for one blank, on Plan: the smallest blank that works, cut from the usual piece,
- * or a piece of the user's own (its size as it lies on the machine and which way its grain runs), and the
+ * What is put on the machine for one blank, on Plan: the usual piece, or a piece of the user's own (its size
+ * as it lies on the machine and which way its grain runs), and the
  * border kept clear at its edges where it is not the machine's. Only what is chosen is stored
  * (`PlanChoices.pieces`).
  */
@@ -57,7 +57,7 @@ const left = computed(() => Math.max(0, props.blank.size.height - props.blank.mi
   <div class="piece-fields" data-test="piece-fields" @click.stop @keydown.stop>
     <div class="text-body-2 font-weight-bold mb-2">The piece on the machine</div>
     <v-btn-toggle :model-value="own ? 'own' : 'usual'" mandatory divided density="compact" variant="outlined" class="mb-3" @update:model-value="setOwn($event === 'own')">
-      <v-btn value="usual" size="small" data-test="piece-usual">Cut from the usual piece</v-btn>
+      <v-btn value="usual" size="small" data-test="piece-usual">The usual piece</v-btn>
       <v-btn value="own" size="small" data-test="piece-own">A piece of my own</v-btn>
     </v-btn-toggle>
     <v-row v-if="own && choice?.size" density="compact">
@@ -71,9 +71,12 @@ const left = computed(() => Math.max(0, props.blank.size.height - props.blank.mi
         </v-btn-toggle>
       </v-col>
     </v-row>
-    <div v-if="own" class="text-body-2 text-medium-emphasis mb-3">
+    <div v-if="blank.whole" class="text-body-2 text-medium-emphasis mb-3" data-test="piece-left">
       The whole piece goes on the machine, its front-left corner the job's zero. The parts take its front {{ inches(blank.minimum.height) }}<template v-if="left > 1">;
         {{ inches(blank.size.width) }} × {{ inches(left) }} is left behind them</template>.
+    </div>
+    <div v-else class="text-body-2 text-medium-emphasis mb-3">
+      The machine does not take the usual piece whole: this blank is cut from it, the smallest that works.
     </div>
     <v-row density="compact" class="align-center">
       <v-col cols="6" sm="4"><LengthField :model-value="border" label="Border" default-unit="mm" data-test="piece-border" @update:model-value="setBorder" /></v-col>

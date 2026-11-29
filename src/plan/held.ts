@@ -35,6 +35,7 @@ export function layoutToHold(blanks: PlannedBlank[], parts: Part[], cut: Readonl
       key: blank.piece.key,
       index: blank.piece.index,
       own: blank.piece.own,
+      ...(blank.whole ? { whole: true } : {}),
       materialId: blank.materialId,
       size: { width: blank.size.width, height: blank.size.height },
       minimum: { ...blank.minimum },
