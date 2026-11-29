@@ -10,7 +10,7 @@
 import { mdiCheck, mdiPlus, mdiTrashCanOutline } from '@mdi/js';
 import { computed, ref, watch } from 'vue';
 import PanelTitle from '@/components/PanelTitle.vue';
-import { LEFT_BATCH_ID, addBatch, batchChoices, batchInHand, batchWords, cutChanges, cutCount, forgetCut, markCut, removeBatch } from '@/job/batch';
+import { LEFT_BATCH_ID, addBatch, batchChoices, batchInHand, batchWords, cutChanges, cutCount, forgetCut, markBlanksCut, markCut, removeBatch } from '@/job/batch';
 import type { Part } from '@/model';
 import { useAppStore } from '@/stores/app';
 
@@ -54,7 +54,10 @@ const allMarked = computed(() => {
 function mark() {
   const job = store.job.job;
   if (!job) return;
-  markCut(project.value, [...job.parts, ...job.cabinetParts], job.batch?.name ?? 'Everything', new Date().toISOString());
+  const [parts, name, at] = [[...job.parts, ...job.cabinetParts], job.batch?.name ?? 'Everything', new Date().toISOString()];
+  // Every blank is cut and stays as it was laid out; the parts cut on the saws are marked with them.
+  markBlanksCut(project.value, job.plan.blanks, parts, job.plan.blanks.map((b) => b.id), name, at);
+  markCut(project.value, parts, name, at);
   // What was left is cut now: nothing is left to make a job of.
   if (left.value) delete project.value.plan.batchId;
 }

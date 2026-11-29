@@ -6,7 +6,8 @@
  * selection, never a part: it is a filter on the derived parts, in front of the planner.
  */
 import { baseId, cabinetIdOf, cabinetsOf } from '@/design';
-import type { Batch, BatchKind, CutRecord, Id, Material, Part, Project } from '@/model';
+import type { Batch, BatchKind, CutRecord, Id, Material, Part, PlannedBlank, Project } from '@/model';
+import { holdUncut, holdWithCut, tidyHeld } from '@/plan/held';
 
 /** The kinds of part a batch can choose, in the order they are made, with their words. */
 export const BATCH_KINDS: { value: BatchKind; title: string }[] = [
@@ -162,6 +163,23 @@ export function markCut(project: Project, parts: Part[], batchName: string, at: 
   for (const part of parts) cut[baseId(part.id)] = cutRecordOf(part, batchName, at);
 }
 
+/**
+ * Marks blanks of the job as cut: their parts are remembered as cut, and the job's layout is kept from then on,
+ * these blanks for good and the others until the user repacks (`PlanChoices.held`). `parts` are the job's.
+ */
+export function markBlanksCut(project: Project, blanks: PlannedBlank[], parts: Part[], blankIds: string[], batchName: string, at: string): void {
+  const ids = new Set(blankIds);
+  const cut = new Set(blanks.filter((b) => ids.has(b.id)).flatMap((b) => b.partIds));
+  holdWithCut(project.plan, blanks, parts, ids, at);
+  markCut(project, parts.filter((p) => cut.has(p.id)), batchName, at);
+}
+
+/** A blank is not cut after all: its parts are in what is left again, and it is held like the blanks not yet cut. */
+export function unmarkBlankCut(project: Project, blank: PlannedBlank): void {
+  holdUncut(project.plan, blank);
+  forgetCut(project, blank.partIds);
+}
+
 /** Forgets that parts were cut (all of them when none is named): they are in "What is left" again. */
 export function forgetCut(project: Project, partIds?: Id[]): void {
   if (!project.plan.cut) return;
@@ -170,6 +188,8 @@ export function forgetCut(project: Project, partIds?: Id[]): void {
     for (const id of partIds) delete project.plan.cut[baseId(id)];
     if (!Object.keys(project.plan.cut).length) delete project.plan.cut;
   }
+  // A blank kept as cut lets go of what is no longer cut.
+  tidyHeld(project.plan, (id) => !!project.plan.cut?.[baseId(id)]);
   // With nothing cut there is no "What is left": the job is everything again.
   if (!project.plan.cut && project.plan.batchId === LEFT_BATCH_ID) delete project.plan.batchId;
 }

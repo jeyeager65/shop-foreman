@@ -12,6 +12,7 @@
 import { baseId } from '@/design/tags';
 import type { Id, MachineProfile, Mm, Operation, Part, PieceChoice, PlanChoices, PlannedBlank, Project, Shop } from '@/model';
 import { nominalText } from '@/units';
+import { heldBlanks, heldSize } from './held';
 import { needsTiling } from './parts';
 import { setPiece } from './pieces';
 import { type BlankLayout, LEAST_BORDER, borderOf, chooseLayout, layoutOn, needsFlip, planSetups, probeOnBlank } from './setups';
@@ -180,14 +181,27 @@ function nester(project: Project, shop: Shop, machine: MachineProfile, operation
    * parts left that fit it. `pieces` are the user's choices for this material, in order. `countOnly`: quick
    * layouts all through, for asking how many pieces a set of choices takes.
    */
-  const nest = (group: Group, pieces: (PieceChoice | undefined)[], countOnly = false): { bins: Bin[]; unused: number[] } => {
+  const nest = (
+    group: Group,
+    pieces: (PieceChoice | undefined)[],
+    countOnly = false,
+    /** The parts to lay out, and the pieces already taken (by blanks whose layout is held): the rest of the group's. */
+    list: Part[] = group.parts,
+    taken: ReadonlySet<number> = new Set(),
+  ): { bins: Bin[]; unused: number[] } => {
     const pieceAt = (index: number): PieceChoice => pieces[index] ?? {};
-    const whole = fitOn(group, group.parts, pieceAt(0), false, countOnly);
-    if (whole) return { bins: [{ fit: whole, index: 0 }], unused: [] };
-    const left = [...group.parts].sort((a, b) => area(b) - area(a) || order.get(a.id)! - order.get(b.id)!);
+    const free = (from: number) => {
+      let index = from;
+      while (taken.has(index)) index++;
+      return index;
+    };
+    if (!list.length) return { bins: [], unused: [] };
+    const whole = fitOn(group, list, pieceAt(free(0)), false, countOnly);
+    if (whole) return { bins: [{ fit: whole, index: free(0) }], unused: [] };
+    const left = [...list].sort((a, b) => area(b) - area(a) || order.get(a.id)! - order.get(b.id)!);
     const bins: Bin[] = [];
     const unused: number[] = [];
-    for (let index = 0; left.length > 0; index++) {
+    for (let index = free(0); left.length > 0; index = free(index + 1)) {
       const piece = pieceAt(index);
       let fit: Fit | null = null;
       for (const part of [...left]) {
@@ -213,40 +227,83 @@ function nester(project: Project, shop: Shop, machine: MachineProfile, operation
     // Each blank's parts are settled: laid out again with every order tried, for the smallest blank.
     const settled = bins.map((bin) => (bin.fit.fits && bin.fit.parts.length > 1 ? { ...bin, fit: fitOn(group, bin.fit.parts, pieceAt(bin.index)) ?? bin.fit } : bin));
     // In job order, where the user chose nothing; where a piece was chosen, in the order of the pieces.
-    const chosen = pieces.some((p) => p && (p.size || p.border));
+    const chosen = taken.size > 0 || pieces.some((p) => p && (p.size || p.border));
     return { bins: chosen ? settled : settled.sort((a, b) => order.get(a.fit.parts[0]!.id)! - order.get(b.fit.parts[0]!.id)!), unused };
   };
 
-  return { groups, nest };
+  return { groups, nest, inOrder, cutting };
+}
+
+/** What `planBlanks` gives: the blanks, the user's own pieces left unused, and how the held layout stands. */
+export interface BlankPlan {
+  blanks: PlannedBlank[];
+  unusedPieces: { key: string; index: number; label: string }[];
+  held?: { cut: number; waiting: number; stale: string[] };
 }
 
 /**
  * Plans the blanks for the parts the CNC cuts out. `operations` are the job's; each
  * blank's setups take the ones that touch its parts.
+ *
+ * Where the job's layout is held (`PlanChoices.held`: some blank is marked cut), a held blank is as it was: its
+ * size and each part where it lay. A cut blank keeps every part that is still in the job, whatever has changed
+ * in it; one not yet cut lets go of a part whose size has changed. Parts on no held blank are laid out afresh on
+ * the pieces after, and said (`stale`): the user repacks what is left when that suits.
  */
-export function planBlanks(
-  project: Project,
-  shop: Shop,
-  machine: MachineProfile,
-  operations: Operation[],
-  parts: Part[],
-  stock: Size,
-): { blanks: PlannedBlank[]; unusedPieces: { key: string; index: number; label: string }[] } {
-  const { groups, nest } = nester(project, shop, machine, operations, parts, stock);
+export function planBlanks(project: Project, shop: Shop, machine: MachineProfile, operations: Operation[], parts: Part[], stock: Size): BlankPlan {
+  const { groups, nest, inOrder, cutting } = nester(project, shop, machine, operations, parts, stock);
+  const held = heldBlanks(project.plan);
+  const byId = new Map(parts.map((p) => [p.id, p]));
+  const stale: string[] = [];
+  let gone = 0;
   const blanks: PlannedBlank[] = [];
   const unusedPieces: { key: string; index: number; label: string }[] = [];
   for (const group of groups) {
-    const { bins, unused } = nest(group, project.plan.pieces?.[group.key] ?? []);
+    type Entry = Omit<PlannedBlank, 'id' | 'index' | 'label'>;
+    const entries: Entry[] = [];
+    const placed = new Set<Id>();
+    const known = new Set<Id>();
+    for (const h of held.filter((x) => x.key === group.key)) {
+      const kept = h.parts.filter((hp) => {
+        known.add(hp.id);
+        const part = byId.get(hp.id);
+        if (!part) gone++;
+        else if (!h.cut && (heldSize(part).width !== hp.size.width || heldSize(part).height !== hp.size.height)) {
+          stale.push(`${part.name} has changed size since the layout was kept: it is on a blank of its own.`);
+        } else return true;
+        return false;
+      });
+      if (!kept.length) continue;
+      for (const hp of kept) placed.add(hp.id);
+      const set = inOrder(kept.map((hp) => byId.get(hp.id)!));
+      const turned = new Set(kept.filter((hp) => hp.turned).map((hp) => hp.id));
+      const laid = set.map((p) => (turned.has(p.id) ? turnedCopy(p) : p));
+      const ops = operationsFor(operations, set, set.length === 1 && needsTiling(set[0]!, cutting));
+      const size = { ...h.size, thickness: group.thickness };
+      const planned = planSetups(ops, laid, size, machine, new Map(kept.map((hp) => [hp.id, hp.at])), turned);
+      entries.push({
+        materialId: group.materialId,
+        size,
+        minimum: { ...h.minimum },
+        edgeMargin: h.edgeMargin,
+        piece: { key: group.key, index: h.index, own: h.own },
+        held: h.cut ? { cut: h.cut } : {},
+        ...(h.grainAxis ? { grainAxis: h.grainAxis } : {}),
+        partIds: set.map((p) => p.id),
+        setups: planned.setups,
+        warnings: planned.warnings,
+      });
+    }
+    const rest = group.parts.filter((p) => !placed.has(p.id));
+    const added = rest.filter((p) => !known.has(p.id)).length;
+    if (entries.length && added) stale.push(`${group.label}: ${added === 1 ? 'a part is' : `${added} parts are`} new since the layout was kept, on ${added === 1 ? 'a blank of its own' : 'blanks of their own'}.`);
+    const { bins, unused } = nest(group, project.plan.pieces?.[group.key] ?? [], false, rest, new Set(entries.map((e) => e.piece.index)));
     for (const index of unused) unusedPieces.push({ key: group.key, index, label: group.label });
-    bins.forEach(({ fit, index: pieceIndex }, i) => {
+    for (const { fit, index: pieceIndex } of bins) {
       const own = fit.used !== undefined;
       const size = { ...fit.layout.blank, thickness: group.thickness };
       const planned = planSetups(fit.ops, fit.laid, size, machine, fit.layout.placements, fit.turned);
-      const index = blanks.length + 1;
-      blanks.push({
-        id: `blank-${index}`,
-        index,
-        label: bins.length > 1 ? `${group.label}, ${i + 1} of ${bins.length}` : group.label,
+      entries.push({
         materialId: group.materialId,
         size,
         minimum: own ? { width: size.width, height: fit.used! } : fit.layout.blank,
@@ -257,9 +314,18 @@ export function planBlanks(
         setups: planned.setups,
         warnings: [...fit.layout.warnings, ...planned.warnings],
       });
+    }
+    // With a held layout the blanks are in the order of their pieces, the held ones where they were.
+    if (placed.size) entries.sort((a, b) => a.piece.index - b.piece.index);
+    entries.forEach((entry, i) => {
+      const index = blanks.length + 1;
+      blanks.push({ id: `blank-${index}`, index, label: entries.length > 1 ? `${group.label}, ${i + 1} of ${entries.length}` : group.label, ...entry });
     });
   }
-  return { blanks, unusedPieces };
+  if (!held.length) return { blanks, unusedPieces };
+  if (gone) stale.push(gone === 1 ? 'A part of the kept layout is no longer in the job.' : `${gone} parts of the kept layout are no longer in the job.`);
+  const kept = blanks.filter((b) => b.held);
+  return { blanks, unusedPieces, held: { cut: kept.filter((b) => b.held!.cut).length, waiting: kept.filter((b) => !b.held!.cut).length, stale } };
 }
 
 /** What a smaller border would save: these pieces of a material with it, and the parts are on fewer, or on none bigger than the usual piece. */
@@ -290,7 +356,8 @@ const BORDER_STEP: Mm = 0.5;
 export function borderOffers(project: Project, shop: Shop, machine: MachineProfile, operations: Operation[], parts: Part[], stock: Size, blanks: PlannedBlank[]): BorderOffer[] {
   const usual = borderOf(machine);
   const steps = Math.floor((usual - LEAST_BORDER) / BORDER_STEP + 1e-6);
-  if (steps < 1) return [];
+  // None while a layout is held: its blanks do not move until a repack.
+  if (steps < 1 || heldBlanks(project.plan).length) return [];
   const { groups, nest } = nester(project, shop, machine, operations, parts, stock);
   const within = (b: Size) => (b.width <= stock.width + 1e-6 && b.height <= stock.height + 1e-6) || (b.width <= stock.height + 1e-6 && b.height <= stock.width + 1e-6);
   const offers: BorderOffer[] = [];

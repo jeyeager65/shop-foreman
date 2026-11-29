@@ -37,8 +37,34 @@ export interface PlanChoices {
   batches?: Batch[];
   /** The batch in hand: Plan, Cut and Build work from it. Left out: everything, the whole project as one job. `left`: what is not yet cut. */
   batchId?: Id;
+  /**
+   * The blanks as they were laid out when the first of them was marked cut, by batch (its id, or `all`): a cut
+   * blank for good, the others until the user repacks. Left out: every blank is laid out afresh from the design.
+   */
+  held?: Record<string, HeldBlank[]>;
   /** What has been cut, by part (a copy's parts under its first copy's id): what each was when its batch was marked cut. Left out: nothing. */
   cut?: Record<Id, CutRecord>;
+}
+
+/**
+ * A blank's layout, kept as it was planned. It is a record of where the parts lay, not a design value: the
+ * parts themselves, and what is cut into them, are still derived.
+ */
+export interface HeldBlank {
+  /** Which of its material's pieces it is (`pieceKey`, and the piece's place in `PlanChoices.pieces`). */
+  key: string;
+  index: number;
+  /** A piece of the user's own, whole; or the smallest blank that worked. */
+  own: boolean;
+  materialId: Id;
+  size: { width: Mm; height: Mm };
+  minimum: { width: Mm; height: Mm };
+  edgeMargin: Mm;
+  grainAxis?: 'x' | 'y';
+  /** Each part: its front-left corner on the blank with the front face up, whether it lies a quarter turn round, and its size as designed then. */
+  parts: { id: Id; at: Point; turned: boolean; size: { width: Mm; height: Mm } }[];
+  /** When it was marked cut (an ISO date-time). Left out: not cut yet, and held only until the user repacks. */
+  cut?: string;
 }
 
 /** A part as it was when it was cut: enough to say later whether the design has changed under it. Never read back as a part. */
@@ -288,6 +314,8 @@ export interface PlannedBlank {
   edgeMargin: Mm;
   /** Where the user's choice for it is stored (`PlanChoices.pieces[key][index]`), and whether it is a piece of the user's own. */
   piece: { key: string; index: number; own: boolean };
+  /** Set when its layout is kept (`PlanChoices.held`): `cut` is when it was marked cut, left out while it is only held. */
+  held?: { cut?: string };
   /**
    * Set for a material with grain: the machine axis the sheet's grain runs along on
    * this blank. Every part on it lies with its own grain the same way.
@@ -310,6 +338,11 @@ export interface ResolvedPlan {
   stock: { width: Mm; height: Mm };
   /** The user's own pieces that no part left fitted, and so are not used: by where they are stored. */
   unusedPieces: { key: string; index: number; label: string }[];
+  /**
+   * Set when the layout is held (some blank is marked cut): how many blanks are cut, how many are held as they
+   * were, and what has changed since that the held layout does not show, each in words.
+   */
+  held?: { cut: number; waiting: number; stale: string[] };
   operations: Operation[];
   /** One per part of the job: the fronts first, then case, frame and drawer box parts. */
   parts: PartPlan[];

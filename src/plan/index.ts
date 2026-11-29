@@ -14,6 +14,7 @@ export * from './parts';
 export * from './tools';
 export * from './limits';
 export * from './pieces';
+export * from './held';
 
 /** What the blanks are planned from: the parts the CNC cuts out, their operations, and the usual piece of stock. */
 interface CncWork {
@@ -75,7 +76,7 @@ export function borderOffers(project: Project, shop: Shop, parts: Part[], others
  */
 export function resolvePlan(project: Project, shop: Shop, parts: Part[], others: Part[] = []): ResolvedPlan {
   const { machine, all, stock, partPlans, onCnc, resolved } = cncWork(project, shop, parts, others);
-  const { blanks, unusedPieces } = planBlanks(project, shop, machine, resolved, onCnc, stock);
+  const { blanks, unusedPieces, held } = planBlanks(project, shop, machine, resolved, onCnc, stock);
   // Pin holes are planned when the job has work on both faces; they stay only if some blank is flipped.
   // (A setup that still names the pin holes keeps them: a tiled blank that does not fit the stock is planned all the same, with its warning.)
   const named = new Set(blanks.flatMap((b) => b.setups.flatMap((s) => s.operationKeys)));
@@ -109,6 +110,7 @@ export function resolvePlan(project: Project, shop: Shop, parts: Part[], others:
     blanks,
     stock,
     unusedPieces,
+    ...(held ? { held } : {}),
     operations,
     parts: partPlans,
     pocketHoles: planPocketHoles(all, project.plan, partPlans, ballDiameter, shop.pocketSleeve),

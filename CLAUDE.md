@@ -77,6 +77,11 @@ Ask before making product decisions.
   (`nesting.edgeMargin`, or the piece's own): where a smaller one would save a piece, or keep a part within the
   usual piece, Plan offers it (`borderOffers`) and the user takes it. A part with grain lies with the piece's
   unless the user said it may lie either way (`PartChoice.anyGrain`).
+- A blank is marked cut one at a time (`markBlanksCut`, `BlankCutMark.vue`, on Plan and on Cut) or all at once.
+  From the first one cut the job's layout is kept (`PlanChoices.held`, by batch; `src/plan/held.ts`): a cut blank
+  for good, the others until the user repacks what is not cut (`repackJob`, asked first). A kept layout is a
+  record of where parts lay, never of a part: what the design has changed since is said (`ResolvedPlan.held.stale`)
+  and laid out on blanks of its own. "What is left" keeps none.
 - Flip pins: 1/4" steel dowels, holes +0.1 mm, through the blank and 6 mm into
   the spoilboard, never deeper than the bit's cutting length (the rest is drilled
   by hand, and the plan says how much). The holes land wherever the job was zeroed,

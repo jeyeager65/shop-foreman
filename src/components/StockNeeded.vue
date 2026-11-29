@@ -9,10 +9,11 @@
  */
 import { mdiChevronDown } from '@mdi/js';
 import { computed, ref } from 'vue';
+import BlankCutMark from '@/components/BlankCutMark.vue';
 import LengthField from '@/components/LengthField.vue';
 import PanelTitle from '@/components/PanelTitle.vue';
 import PieceFields from '@/components/PieceFields.vue';
-import { jobBorderOffers } from '@/job/buildJob';
+import { jobBorderOffers, repackJob } from '@/job/buildJob';
 import type { Length, PlannedBlank, Setup } from '@/model';
 import { partTitle } from '@/design/tags';
 import { type BorderOffer, removePiece, setupFaces, takeBorderOffer } from '@/plan';
@@ -93,6 +94,19 @@ const offerWords = (offer: BorderOffer) => {
 function take(offer: BorderOffer) {
   if (store.project) takeBorderOffer(store.project.plan, offer);
 }
+/** The layout is kept once a blank is marked cut: what is not cut is repacked only when the user says. */
+const held = computed(() => plan.value?.held);
+const heldWords = computed(() => {
+  const h = held.value;
+  if (!h) return '';
+  const n = (count: number) => (count === 1 ? '1 blank is' : `${count} blanks are`);
+  return `${n(h.cut)} cut${h.waiting ? `; ${h.waiting === 1 ? 'the 1 not yet cut keeps' : `the ${h.waiting} not yet cut keep`} the layout ${h.waiting === 1 ? 'it' : 'they'} had, in case stock is already sawn for ${h.waiting === 1 ? 'it' : 'them'}` : ''}.`;
+});
+const asking = ref(false);
+function repack() {
+  asking.value = false;
+  if (store.project) repackJob(store.project, store.jobShop);
+}
 /** The user's own pieces that nothing was put on. */
 const unused = computed(() => plan.value?.unusedPieces ?? []);
 const unusedWords = (u: { key: string; index: number; label: string }) => {
@@ -135,7 +149,8 @@ function useProfileStock() {
           (a {{ inches(machine.defaultSheet.x.mm) }} × {{ inches(machine.defaultSheet.y.mm) }} sheet less the saw cuts)</template>. Fits the parts with a border of {{ mm(blank.edgeMargin) }}
         round them, the flip pins and the probe spot.
       </div>
-      <PieceFields v-if="editable" :blank="blank" />
+      <BlankCutMark v-if="editable" :blank="blank" class="mt-3" />
+      <PieceFields v-if="editable && !blank.held?.cut" :blank="blank" />
     </template>
     <template v-else>
       <PanelTitle icon="setups">Blanks: {{ blanks.length }} pieces of stock</PanelTitle>
@@ -158,6 +173,7 @@ function useProfileStock() {
             </div>
             <div class="text-body-2 text-medium-emphasis">{{ partNames(b.partIds) }}</div>
           </div>
+          <v-chip v-if="b.held?.cut" size="small" color="success" variant="tonal" data-test="blank-is-cut">Cut</v-chip>
           <span class="text-body-2 text-right" :class="b.setups.length > 1 ? 'text-warning' : 'text-medium-emphasis'">{{ howItLies(b) }}</span>
           <v-icon :icon="mdiChevronDown" size="20" class="chevron" :class="{ turned: openBlanks.has(b.id) }" />
         </div>
@@ -178,7 +194,8 @@ function useProfileStock() {
               <span class="text-medium-emphasis"> · {{ setupOps(setup.operationKeys) }}</span>
             </div>
           </template>
-          <PieceFields v-if="editable" :blank="b" />
+          <BlankCutMark v-if="editable" :blank="b" class="mt-3" />
+          <PieceFields v-if="editable && !b.held?.cut" :blank="b" />
         </div>
       </div>
       <div v-if="stock" class="text-caption text-medium-emphasis mt-3">
@@ -188,6 +205,27 @@ function useProfileStock() {
         Click a blank for its setups<template v-if="editable"> and its piece</template>.
       </div>
     </template>
+    <div v-if="held" class="offer text-body-2 mt-3" data-test="held-layout">
+      <div>
+        {{ heldWords }}
+        <template v-if="!held.stale.length && held.waiting">Change a piece or a border, then repack, to lay them out again.</template>
+      </div>
+      <div v-for="line in held.stale" :key="line" class="text-warning" data-test="held-stale">{{ line }}</div>
+      <v-btn v-if="editable" variant="outlined" size="small" class="mt-2" data-test="repack" @click="asking = true">Repack what is not cut</v-btn>
+      <v-dialog v-model="asking" max-width="520">
+        <v-card class="pa-5">
+          <div class="text-h6 mb-2">Repack what is not cut?</div>
+          <div class="text-body-2 mb-4">
+            The blanks marked cut stay as they are. Every other part is laid out again from the design as it is now, on the pieces
+            and borders as they are now: stock already sawn for the blanks not yet cut may no longer suit.
+          </div>
+          <div class="d-flex justify-end ga-2">
+            <v-btn variant="text" @click="asking = false">Keep the layout</v-btn>
+            <v-btn color="primary" variant="flat" data-test="repack-yes" @click="repack">Repack</v-btn>
+          </div>
+        </v-card>
+      </v-dialog>
+    </div>
     <div v-for="offer in offers" :key="offer.key" class="offer text-body-2 mt-3" data-test="border-offer">
       <span>{{ offerWords(offer) }} The machine's border is for screws; edge clamps need less.</span>
       <v-btn variant="outlined" size="small" class="ml-2" data-test="take-border-offer" @click="take(offer)">Use {{ mm(offer.border) }}</v-btn>

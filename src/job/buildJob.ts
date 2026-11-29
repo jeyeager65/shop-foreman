@@ -1,7 +1,7 @@
 import { buildSetupProgram } from '@/cam/program';
 import { deriveCabinetParts, deriveDrawerBoxParts, deriveParts, shopFor } from '@/design';
 import type { Part, Project, ResolvedPlan, SetupProgram, Shop, ShopProfile } from '@/model';
-import { type BorderOffer, activeMachine, borderOffers, resolvePlan } from '@/plan';
+import { type BorderOffer, activeMachine, borderOffers, dropHeldUncut, heldKey, layoutToHold, resolvePlan } from '@/plan';
 import { fluidncPost } from '@/post/fluidnc';
 import { LEFT_BATCH_ID, batchInHand, batchSlug, inBatch } from './batch';
 
@@ -51,6 +51,18 @@ export function buildJob(whole: Project, profile: Shop | ShopProfile): Job {
 /** Where a smaller border would save a piece of stock on this job (`borderOffers`): asked on Plan, not part of the job. */
 export function jobBorderOffers(project: Project, profile: Shop | ShopProfile, job: Job): BorderOffer[] {
   return borderOffers(project, shopFor(project, profile), job.parts, job.cabinetParts, job.plan);
+}
+
+/**
+ * Repacks what is left of a job whose layout is held: the blanks marked cut stay as they are, everything else is
+ * laid out afresh from the design and the pieces as they now are, and that layout is the one held from then on.
+ */
+export function repackJob(project: Project, profile: Shop | ShopProfile): void {
+  const key = heldKey(project.plan);
+  if (!key || !project.plan.held?.[key]) return;
+  dropHeldUncut(project.plan);
+  const job = buildJob(project, profile);
+  project.plan.held[key] = layoutToHold(job.plan.blanks, [...job.parts, ...job.cabinetParts]);
 }
 
 /**

@@ -13,6 +13,7 @@ import { wholeProject } from '@/job/batch';
 import { buildJob } from '@/job/buildJob';
 import PageHeader from '@/components/PageHeader.vue';
 import PanelTitle from '@/components/PanelTitle.vue';
+import BlankCutMark from '@/components/BlankCutMark.vue';
 import TopicShell from '@/components/TopicShell.vue';
 import { type Topic, useTopics } from '@/components/topics';
 import wasmUrl from 'manifold-3d/manifold.wasm?url';
@@ -316,6 +317,7 @@ function onParsed(parser: GCodeParserInstance) {
             · {{ view.blank.label }} · {{ store.cncLength(Math.round(view.blank.size.width)) }} × {{ store.cncLength(Math.round(view.blank.size.height)) }},
             measured {{ store.cncLength(view.blank.size.thickness) }} thick
           </div>
+          <BlankCutMark :blank="view.blank" class="mb-2" />
           <div v-if="faces?.mixed" class="text-body-2 mb-2" data-test="setup-faces">
             <div v-for="g in faces.groups" :key="g.face"><span class="text-medium-emphasis">{{ g.parts.join(', ') }}:</span> {{ g.up }}</div>
           </div>
