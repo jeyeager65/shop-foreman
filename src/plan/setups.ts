@@ -186,41 +186,55 @@ export interface BlankLayout {
   warnings: PlanWarning[];
 }
 
-const itemsOf = (parts: Part[], turns: boolean): PackItem[] => parts.map((p) => ({ id: p.id, width: p.size.width, height: p.size.height, turns }));
+/** `free`: the parts that may be turned by the layout: all of them, none, or those named. */
+const itemsOf = (parts: Part[], free: boolean | ReadonlySet<Id> = false): PackItem[] =>
+  parts.map((p) => ({ id: p.id, width: p.size.width, height: p.size.height, turns: free === true || (free !== false && free.has(p.id)) }));
+
+/** What a layout is asked for, beyond the parts. */
+export interface LayoutAsk {
+  /** The piece of stock the blank is cut from: the blank is no bigger. Left out: as big as the machine cuts. */
+  stock?: Size;
+  /** The stock may not be turned on the machine (its grain runs along its height or width as given). */
+  fixed?: boolean;
+  /** The blank may be as long as the machine tiles: for one part too long for the cutting area. Its side waste is wide enough for the pins. */
+  tile?: boolean;
+  /** The parts the layout may turn a quarter turn, which it does only where it saves real area: all (`true`: a material with no grain) or those named. */
+  free?: boolean | ReadonlySet<Id>;
+  /** The first layout that fits, for asking whether a set of parts fits at all. */
+  quick?: boolean;
+  /** Keep the blank's front corner clear for the probe: when no part has room for its square (`probeOnBlank`). */
+  probeCorner?: boolean;
+  /** The border kept clear of parts at the blank's edges. Left out: the machine's. Never less than the cut round a part needs. */
+  border?: Mm;
+}
+
+/** The least border a piece may be given: what the cut round a part needs. */
+export const LEAST_BORDER: Mm = PART_ALLOWANCE;
+
+/** The border a layout keeps: the one asked for or the machine's, never less than the cut needs, and on a tiled blank wide enough for its pins. */
+export function borderOf(machine: MachineProfile, asked?: Mm, tiled = false): Mm {
+  return Math.max(asked ?? machine.nesting.edgeMargin ?? DEFAULT_EDGE_MARGIN, tiled ? TILE_SIDE_MARGIN : LEAST_BORDER);
+}
+
+const turnsFor = (items: PackItem[], quick: boolean): PackTurn[] => (items.some((i) => i.turns) ? (quick ? ['asIs', 'lowest'] : PACK_TURNS) : ['asIs']);
 
 /**
- * Lays the parts out on a blank and says how big the blank must be, within the largest piece of stock on hand
+ * Lays the parts out on a blank and says how big the blank must be, within the piece of stock it is cut from
  * and the machine. The parts are packed from the blank's front-left corner, where the job is zeroed, toward its
  * back, so the blank is one cut across the stock and what is left of the stock is in one piece. Several orders
- * of placing them are tried and the smallest blank kept. If the parts do not fit with the border wanted round
- * them, the border is squeezed down toward the least the cut needs, with a warning; if they fit at none, the
- * result is the layout that would, with a warning.
+ * of placing them are tried and the smallest blank kept. The border is never squeezed: parts that do not fit
+ * with it do not fit, and the result is then the layout that would, with a warning.
  *
  * `parts` are as they lie on the blank: a part turned for its grain comes in with its width and height swapped.
- * `fixed`: the stock may not be turned (its grain runs along its height or width as given). `free`: the parts
- * have no grain and may each be turned, which the layout does only where it saves real area. `quick`: the first
- * layout that fits, for asking whether a set of parts fits at all.
  */
-export function chooseLayout(
-  ops: Operation[],
-  parts: Part[],
-  machine: MachineProfile,
-  stock?: Size,
-  fixed = false,
-  /** The blank may be as long as the machine tiles: for one part too long for the cutting area. Its side waste is wide enough for the pins. */
-  tile = false,
-  free = false,
-  quick = false,
-  /** Keep the blank's front corner clear for the probe: when no part has room for its square (`probeOnBlank`). */
-  probeCorner = false,
-): BlankLayout {
-  const long = tile && machine.tiling ? machine.tiling.maxLength.mm : undefined;
-  const wanted = Math.max(machine.nesting.edgeMargin ?? DEFAULT_EDGE_MARGIN, long ? TILE_SIDE_MARGIN : 0);
-  const least = long ? TILE_SIDE_MARGIN : PART_ALLOWANCE;
+export function chooseLayout(ops: Operation[], parts: Part[], machine: MachineProfile, ask: LayoutAsk = {}): BlankLayout {
+  const { stock, fixed = false, quick = false, probeCorner = false } = ask;
+  const long = ask.tile && machine.tiling ? machine.tiling.maxLength.mm : undefined;
+  const border = borderOf(machine, ask.border, !!long);
   const area: Size = { width: machine.cuttingArea.x.mm, height: long ?? machine.cuttingArea.y.mm };
   const flip = needsFlip(ops, parts);
-  const items = itemsOf(parts, free);
-  const turns: PackTurn[] = free ? (quick ? ['asIs', 'lowest'] : PACK_TURNS) : ['asIs'];
+  const items = itemsOf(parts, ask.free);
+  const turns = turnsFor(items, quick);
   const orders: PackOrder[] = quick ? ['height'] : PACK_ORDERS;
   // The piece the blank is cut from, each way round it may lie, no bigger than the machine cuts.
   const ways: [Mm, Mm][] = stock ? (fixed || Math.abs(stock.width - stock.height) < EPS ? [[stock.width, stock.height]] : [[stock.width, stock.height], [stock.height, stock.width]]) : [[area.width, area.height]];
@@ -230,7 +244,7 @@ export function chooseLayout(
     blank: Size;
     packed: Packed;
   }
-  const attempt = (border: Mm): Found | null => {
+  const attempt = (): Found | null => {
     let plain: Found | null = null;
     let any: Found | null = null;
     const areaOf = (f: Found) => f.blank.width * f.blank.height;
@@ -253,53 +267,19 @@ export function chooseLayout(
     return plain && any && areaOf(any) >= areaOf(plain) * (1 - TURN_GAIN) ? plain : any;
   };
 
-  // The widest border that fits, in half millimetres from the wanted one down to the least. A smaller
-  // border never makes a blank bigger, so the search halves the range instead of trying each step:
-  // parts that do not fit at the least border fit at none (nesting asks that of many sets of parts).
-  const steps = Math.max(0, Math.floor((wanted - least + EPS) / 0.5));
-  const borderAt = (step: number) => wanted - step * 0.5;
-  let best: { found: Found; border: Mm } | null = null;
-  const first = attempt(wanted);
-  if (first) best = { found: first, border: wanted };
-  else if (steps > 0) {
-    const last = attempt(borderAt(steps));
-    if (last) {
-      best = { found: last, border: borderAt(steps) };
-      // Between a step that does not fit (lo) and one that does (hi).
-      let lo = 0;
-      let hi = steps;
-      while (hi - lo > 1) {
-        const mid = (lo + hi) >> 1;
-        const found = attempt(borderAt(mid));
-        if (found) {
-          best = { found, border: borderAt(mid) };
-          hi = mid;
-        } else lo = mid;
-      }
-    }
-  }
-  if (best) {
-    const { found, border } = best;
-    const warnings: PlanWarning[] =
-      border < wanted - EPS
-        ? [{
-            code: 'tightMargins',
-            message: `To fit your stock, the waste left around the parts is ${border} mm instead of ${wanted} mm. Hold the blank down carefully.`,
-          }]
-        : [];
-    return { blank: found.blank, placements: found.packed.at, turned: found.packed.turned, edgeMargin: border, warnings };
-  }
+  const found = attempt();
+  if (found) return { blank: found.blank, placements: found.packed.at, turned: found.packed.turned, edgeMargin: border, warnings: [] };
 
   // Nothing fits: show what would be needed, the parts side by side.
   const spacing = machine.nesting.partSpacing;
-  const across = parts.reduce((sum, p) => sum + p.size.width, 0) + spacing * Math.max(0, parts.length - 1) + 2 * wanted;
-  const packing = packWithin(itemsOf(parts, false), machine, across, wanted, flip, probeCorner, 'height', 'asIs')!;
+  const across = parts.reduce((sum, p) => sum + p.size.width, 0) + spacing * Math.max(0, parts.length - 1) + 2 * border;
+  const packing = packWithin(itemsOf(parts), machine, across, border, flip, probeCorner, 'height', 'asIs')!;
   const blank = { width: roundUp(packing.size.width), height: roundUp(packing.size.height) };
   return {
     blank,
     placements: packing.packed.at,
     turned: new Set(),
-    edgeMargin: wanted,
+    edgeMargin: border,
     warnings: [{
       code: 'stockTooSmall',
       message: stock && !within(blank, stock, fixed)
@@ -310,24 +290,41 @@ export function chooseLayout(
 }
 
 /**
- * For a piece the user entered: the parts packed on it as it is, from its front-left corner, with the border
- * wanted or, failing that, the least. When they do not fit at all they are placed all the same, and the setups
- * say what is wrong.
+ * For a piece of the user's own, which is the blank as it lies on the machine: the parts packed on it from its
+ * front-left corner, so what is left of it is one piece across its back. `fits` is false when they do not all go
+ * on it with the border: they are then placed all the same, and the setups say what is wrong. `used` is how much
+ * of the piece the parts take, from its front.
  */
-export function placeOn(ops: Operation[], parts: Part[], blank: Blank, machine: MachineProfile, probeCorner = false): Map<Id, Point> {
+export function layoutOn(ops: Operation[], parts: Part[], piece: Size, machine: MachineProfile, ask: LayoutAsk = {}): { layout: BlankLayout; fits: boolean; used: Mm } {
+  const { quick = false, probeCorner = false } = ask;
+  const border = borderOf(machine, ask.border, !!ask.tile && isTiled(piece, machine));
   const flip = needsFlip(ops, parts);
-  const items = itemsOf(parts, false);
-  const wanted = machine.nesting.edgeMargin ?? DEFAULT_EDGE_MARGIN;
-  let fallback: Packed | null = null;
-  for (const border of [wanted, PART_ALLOWANCE]) {
-    for (const order of PACK_ORDERS) {
-      const packed = pack(items, { width: blank.width, border, spacing: machine.nesting.partSpacing, keepOut: keptClear(machine, blank.width, flip, probeCorner) }, order);
+  const items = itemsOf(parts, ask.free);
+  const space = { width: piece.width, border, spacing: machine.nesting.partSpacing, keepOut: keptClear(machine, piece.width, flip, probeCorner) };
+  const done = (packed: Packed, used: Mm, fits: boolean) => ({ layout: { blank: { ...piece }, placements: packed.at, turned: packed.turned, edgeMargin: border, warnings: [] }, fits, used: Math.min(piece.height, roundUp(used)) });
+  type Found = { packed: Packed; used: Mm };
+  let plain: Found | null = null;
+  let any: Found | null = null;
+  let over: Packed | null = null;
+  search: for (const turn of turnsFor(items, quick)) {
+    for (const order of quick ? (['height'] as PackOrder[]) : PACK_ORDERS) {
+      const packed = pack(items, space, order, turn);
       if (!packed) continue;
-      if (lengthFor(packed, machine, blank.width, border, flip) <= blank.height + EPS) return packed.at;
-      fallback ??= packed;
+      const used = lengthFor(packed, machine, piece.width, border, flip);
+      if (used > piece.height + EPS) {
+        over ??= packed;
+        continue;
+      }
+      if (packed.turned.size === 0 && (!plain || used < plain.used - EPS)) plain = { packed, used };
+      if (!any || used < any.used - EPS) any = { packed, used };
+      if (quick) break search;
     }
   }
-  return fallback?.at ?? pack(items, { width: Number.MAX_SAFE_INTEGER, border: PART_ALLOWANCE, spacing: machine.nesting.partSpacing, keepOut: [] })!.at;
+  const found = plain && any && any.used >= plain.used * (1 - TURN_GAIN) ? plain : any;
+  if (found) return done(found.packed, found.used, true);
+  // Too much for the piece: behind one another past its back, or (a part wider than it) past its side.
+  const spilt = over ?? pack(itemsOf(parts), { ...space, width: Number.MAX_SAFE_INTEGER, keepOut: [] })!;
+  return done(spilt, piece.height, false);
 }
 
 /** How far inside a part's edges the probe's square stays: clear of the cut round it and of an eased edge. */

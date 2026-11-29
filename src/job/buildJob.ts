@@ -1,7 +1,7 @@
 import { buildSetupProgram } from '@/cam/program';
 import { deriveCabinetParts, deriveDrawerBoxParts, deriveParts, shopFor } from '@/design';
 import type { Part, Project, ResolvedPlan, SetupProgram, Shop, ShopProfile } from '@/model';
-import { activeMachine, resolvePlan } from '@/plan';
+import { type BorderOffer, activeMachine, borderOffers, resolvePlan } from '@/plan';
 import { fluidncPost } from '@/post/fluidnc';
 import { LEFT_BATCH_ID, batchInHand, batchSlug, inBatch } from './batch';
 
@@ -46,6 +46,11 @@ export function buildJob(whole: Project, profile: Shop | ShopProfile): Job {
     projectParts: [...everyFront, ...everyOther],
     ...planAndPost(project, shop, parts, cabinetParts),
   };
+}
+
+/** Where a smaller border would save a piece of stock on this job (`borderOffers`): asked on Plan, not part of the job. */
+export function jobBorderOffers(project: Project, profile: Shop | ShopProfile, job: Job): BorderOffer[] {
+  return borderOffers(project, shopFor(project, profile), job.parts, job.cabinetParts, job.plan);
 }
 
 /**

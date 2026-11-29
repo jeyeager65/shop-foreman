@@ -64,7 +64,7 @@ export const MACHINE_FIELDS: MachineField[] = [
   { path: 'tabs.fromCorner', label: 'Clear of a corner', group: 'tabs', unit: 'mm', zero: true, tune: 'tabs', fallback: 25, hint: 'a side too short for it gets no tab' },
 
   { path: 'nesting.partSpacing', label: 'Between parts', group: 'nesting', unit: 'mm', tune: 'nesting' },
-  { path: 'nesting.edgeMargin', label: 'Waste kept around the parts', group: 'nesting', unit: 'mm', zero: true, tune: 'nesting', fallback: 20, hint: 'sets the smallest stock' },
+  { path: 'nesting.edgeMargin', label: "Border at a piece's edges", group: 'nesting', unit: 'mm', zero: true, tune: 'nesting', fallback: 20, hint: 'kept clear of parts for what holds the piece down; never squeezed, a piece may have its own on Plan' },
   { path: 'tabFit', label: "A joint's slot bigger than its tab", group: 'nesting', unit: 'mm', zero: true, tune: 'tabFit', fallback: 0.15, hint: 'tab-and-slot joints: in all, each way' },
   { path: 'nesting.pinInset', label: 'Pins in from the blank\'s ends', group: 'nesting', unit: 'mm', tune: 'nesting' },
 

@@ -9,7 +9,7 @@ import { createBaseCabinetProject } from '@/samples/cabinet';
 import { createVanityProject } from '@/samples/vanity';
 import { projectProblem } from '@/storage/projectFile';
 import { DEFAULT_UNIT_PREFERENCES, formatLength, len } from '@/units';
-import { lowRiderJobShop, lowRiderShop } from './lowRider';
+import { clampedVanity, lowRiderJobShop, lowRiderShop } from './lowRider';
 
 /** Milestone 5: materials belong to the project, copied from a catalog. */
 const L = (mm: number) => formatLength(mm, DEFAULT_UNIT_PREFERENCES.sizes);
@@ -126,7 +126,7 @@ describe('material types', () => {
 
 describe('the buying list', () => {
   it('the vanity: one sheet of MDF, cut into the 24" × 48" piece its one blank is cut from', () => {
-    const project = createVanityProject();
+    const project = clampedVanity();
     const shop = lowRiderJobShop();
     const lists = buildLists(buildJob(project, shop), project, shop, L);
     // MDF is sold 49" × 97".

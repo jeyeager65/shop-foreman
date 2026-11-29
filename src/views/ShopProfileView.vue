@@ -281,7 +281,7 @@ function machineGroupLine(m: MachineProfile, group: MachineFieldGroup, fields: M
     case 'tabs':
       return `${m.tabs.method === 'perSide' ? 'evenly along every side' : 'smart'} · ${v('tabs.width')} wide · ${v('tabs.heightPercent')} of the stock high · spacing ${v('tabs.maxSpacing')}`;
     case 'nesting':
-      return `${v('nesting.partSpacing')} between parts · ${v('nesting.edgeMargin')} of waste around them`;
+      return `${v('nesting.partSpacing')} between parts · ${v('nesting.edgeMargin')} border`;
     case 'pins':
       return `${v('flipPins.diameter')} pins · holes ${v('flipPins.holeClearance')} bigger · ${v('flipPins.spoilboardDepth')} into the spoilboard`;
   }

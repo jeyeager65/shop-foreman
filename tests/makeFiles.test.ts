@@ -9,8 +9,7 @@ import { crc32 } from '@/jigs/zip';
 import type { CabinetDesign, ConstructionStyle, Project } from '@/model';
 import { activeMachine, setupFaces } from '@/plan';
 import { createBaseCabinetProject } from '@/samples/cabinet';
-import { createVanityProject } from '@/samples/vanity';
-import { lowRiderJobShop } from './lowRider';
+import { clampedVanity, lowRiderJobShop, withBordersTaken } from './lowRider';
 
 const cabinetOf = (project: Project) => cabinetsOf(project)[0]!;
 
@@ -18,7 +17,7 @@ function jobFor(style: ConstructionStyle, change?: (cabinet: CabinetDesign, proj
   const shop = lowRiderJobShop();
   const project = createBaseCabinetProject(style);
   change?.(cabinetOf(project), project);
-  const job = buildJob(project, shop);
+  const job = buildJob(withBordersTaken(project, shop), shop);
   const all = [...job.parts, ...job.cabinetParts];
   const blankOf = (partId: string) => job.plan.blanks.find((b) => b.partIds.includes(partId))!;
   const programsOf = (partId: string) => job.programs.filter((p) => p.blank.id === blankOf(partId).id);
@@ -193,7 +192,7 @@ describe('a hidden side, flipped on pins', () => {
 
 describe('the vanity job', () => {
   it('keeps its file names and its one group', () => {
-    const job = buildJob(createVanityProject(), lowRiderJobShop());
+    const job = buildJob(clampedVanity(), lowRiderJobShop());
     expect(job.files.map((f) => f.name)).toEqual(['vanity-setup-1-back.gcode', 'vanity-setup-2-front.gcode']);
     expect(job.programs.map((p) => p.faces.summary)).toEqual(['back face up', 'front face up']);
     expect(filesByBlank(job).map((g) => g.files.length)).toEqual([2]);

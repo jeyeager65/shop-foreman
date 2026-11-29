@@ -30,10 +30,12 @@ describe('step warnings', () => {
     expect(store.stepWarnings).toEqual({});
   });
 
-  it('Plan is marked for a plan warning: the waste round the parts made tighter to fit the stock', async () => {
-    const store = await open(createBaseCabinetProject('frameless'));
+  it('Plan is marked for a plan warning: a piece of the user\'s own that no part fits on', async () => {
+    const project = createBaseCabinetProject('frameless');
+    project.plan.pieces = { 'all|plywood-1-2': [{ size: { width: len('4"'), height: len('24"') } }] };
+    const store = await open(project);
     expect(Object.keys(store.stepWarnings)).toEqual(['plan']);
-    expect(store.stepWarnings.plan).toMatch(/things to check\. First: .*Hold the blank down carefully/);
+    expect(store.stepWarnings.plan).toMatch(/1\/2" Plywood: your piece 1 is not used/);
   });
 
   it('Setup is marked when the project\'s machine is gone', async () => {

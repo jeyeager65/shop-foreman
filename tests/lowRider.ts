@@ -1,6 +1,9 @@
 import { DEFAULT_ROUTER, ROUTERS, createStarterShopProfile, useMachine, withMaterialSettings } from '@/libraries';
 import type { RouterBit } from '@/model';
-import type { MachineProfile, Shop, ShopProfile } from '@/model';
+import type { MachineProfile, Project, Shop, ShopProfile } from '@/model';
+import { buildJob, jobBorderOffers } from '@/job/buildJob';
+import { takeBorderOffer } from '@/plan';
+import { createVanityProject } from '@/samples/vanity';
 
 /** The LowRider 3's router, and the speed its bits run at: dial 2 on it. */
 const KOBALT = ROUTERS.find((r) => r.id === 'kobalt-k7tr-03')!;
@@ -114,3 +117,20 @@ export function lowRiderJobShop(): Shop {
   const { materialCatalog, materialGroups: _groups, ...shop } = lowRiderShop();
   return { ...shop, tools: withMaterialSettings(shop.tools, materialCatalog), materials: materialCatalog };
 }
+
+/**
+ * The project with every border Plan offers taken, as by someone who holds a piece down with edge clamps where
+ * screws would cost a piece of stock: on the LowRider 3's 24" sheet a cabinet's side, or the vanity's two doors
+ * side by side, leave less than the machine's 20 mm at the edges.
+ */
+export function withBordersTaken<P extends Project>(project: P, shop: Shop | ShopProfile): P {
+  for (let round = 0; round < 4; round++) {
+    const offers = jobBorderOffers(project, shop, buildJob(project, shop));
+    if (!offers.length) break;
+    for (const offer of offers) takeBorderOffer(project.plan, offer);
+  }
+  return project;
+}
+
+/** The vanity's doors as they are cut on the LowRider 3: side by side on its 24" piece, held by edge clamps, with the 16 mm border that leaves. */
+export const clampedVanity = () => withBordersTaken(createVanityProject(), lowRiderJobShop());

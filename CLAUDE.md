@@ -70,6 +70,13 @@ Ask before making product decisions.
   of everything cut into the face that is up, at any time in the setup (`probeSpot`, `probeHost`,
   `src/plan/setups.ts`). Parts are packed from that corner (`src/plan/pack.ts`); it is kept clear of parts only
   where no part has room for the plate.
+- What is put on the machine (`src/plan/blanks.ts`): a blank is the smallest that works, cut from the usual piece
+  (`plan.blank.stock`, or the machine's sheet), or a piece of the user's own, whole, with the way its grain runs
+  (`PlanChoices.pieces`, by batch and material, `pieceKey`; edited on Plan, `PieceFields.vue`, through `setPiece`).
+  A material's pieces are filled one after another. **The border at a piece's edges is never squeezed**
+  (`nesting.edgeMargin`, or the piece's own): where a smaller one would save a piece, or keep a part within the
+  usual piece, Plan offers it (`borderOffers`) and the user takes it. A part with grain lies with the piece's
+  unless the user said it may lie either way (`PartChoice.anyGrain`).
 - Flip pins: 1/4" steel dowels, holes +0.1 mm, through the blank and 6 mm into
   the spoilboard, never deeper than the bit's cutting length (the rest is drilled
   by hand, and the plan says how much). The holes land wherever the job was zeroed,
@@ -107,6 +114,8 @@ Ask before making product decisions.
 - The app starts with one machine, a generic CNC (`GENERIC_CNC`, `src/libraries/machines.ts`). The tests written
   round a small machine that tiles a long part, and the golden files, run on machines of the tests' own
   (`tests/lowRider.ts`: `lowRiderShop`, `lowRiderJobShop`, `useLowRider`), which the app does not come with.
+  On its 24" piece a cabinet side or the vanity's two doors leave less than the machine's border: those tests
+  take the border Plan offers (`withBordersTaken`, `clampedVanity`), as the golden files do.
 - Post rules check: no M3/M5, probe routine after each bit change, no Z below
   stock bottom except pin holes and a through cut's `throughExtra`.
 

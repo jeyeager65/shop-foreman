@@ -1,21 +1,24 @@
 <script setup lang="ts">
 /**
- * The stock the job needs, on Plan. A one-blank job shows it large: by default the
- * smallest blank that works; with `editable` the user can enter their own piece instead.
- * A job with several blanks lists them, each the smallest that works, a row per blank:
- * its size, what is cut from it and which face is up. Opening a row shows its setups
- * and what each cuts. Warnings about the stock are in the screen's checks strip.
+ * The stock the job needs, on Plan. A one-blank job shows it large; a job with several
+ * blanks lists them, a row per blank: its size, what is cut from it and which face is up.
+ * Opening a row shows its setups and what each cuts. A blank is the smallest that works,
+ * cut from the usual piece, unless the user gives it a piece or a border of its own
+ * (`editable`, `PieceFields`). Where a smaller border would save a piece, it is offered.
+ * Warnings about the stock are in the screen's checks strip.
  */
 import { mdiChevronDown } from '@mdi/js';
 import { computed, ref } from 'vue';
 import LengthField from '@/components/LengthField.vue';
 import PanelTitle from '@/components/PanelTitle.vue';
+import PieceFields from '@/components/PieceFields.vue';
+import { jobBorderOffers } from '@/job/buildJob';
 import type { Length, PlannedBlank, Setup } from '@/model';
 import { partTitle } from '@/design/tags';
-import { setupFaces } from '@/plan';
+import { type BorderOffer, removePiece, setupFaces, takeBorderOffer } from '@/plan';
 import { useAppStore } from '@/stores/app';
 
-defineProps<{ editable?: boolean }>();
+const props = defineProps<{ editable?: boolean }>();
 
 const store = useAppStore();
 const choice = computed(() => store.project?.plan.blank);
@@ -63,28 +66,41 @@ const arrangement = computed(() => {
 const inches = computed(() => store.sizeLength);
 const mm = computed(() => store.cncLength);
 
-const own = computed(() => !!choice.value?.width || !!choice.value?.height);
-const spare = computed(() => {
-  const b = blank.value;
-  if (!b) return null;
-  const w = b.size.width - b.minimum.width;
-  const h = b.size.height - b.minimum.height;
-  return w > 0.5 || h > 0.5 ? { w: Math.max(0, w), h: Math.max(0, h) } : null;
-});
+/** A blank's size in a few words: a piece of the user's own, a border of its own. */
+const pieceWords = (b: PlannedBlank) => {
+  const usual = machine.value ? (machine.value.nesting.edgeMargin ?? b.edgeMargin) : b.edgeMargin;
+  return [b.piece.own ? 'your piece' : '', Math.abs(b.edgeMargin - usual) > 1e-6 ? `${mm.value(b.edgeMargin)} border` : ''].filter(Boolean).join(', ');
+};
 
-function useOwn() {
-  const b = blank.value;
-  if (!b || !choice.value) return;
-  choice.value.width = { mm: b.size.width, unit: 'in' };
-  choice.value.height = { mm: b.size.height, unit: 'in' };
+/** Where a smaller border would save a piece of stock: asked only where the pieces can be changed. */
+const offers = computed<BorderOffer[]>(() => {
+  const job = store.job.job;
+  const project = store.project;
+  if (!props.editable || !job || !project) return [];
+  try {
+    return jobBorderOffers(project, store.jobShop, job);
+  } catch {
+    return [];
+  }
+});
+const offerWords = (offer: BorderOffer) => {
+  const pieces = (n: number) => (n === 1 ? 'one piece' : `${n} pieces`);
+  const usual = stock.value ? `${inches.value(stock.value.width)} × ${inches.value(stock.value.height)}` : 'usual';
+  return offer.to < offer.from
+    ? `${offer.label}: with a border of ${mm.value(offer.border)} its parts go on ${pieces(offer.to)}, not ${offer.from}.`
+    : `${offer.label}: with a border of ${mm.value(offer.border)} ${offer.biggerFrom === 1 ? 'a blank that is' : 'blanks that are'} now bigger than the ${usual} piece would fit it.`;
+};
+function take(offer: BorderOffer) {
+  if (store.project) takeBorderOffer(store.project.plan, offer);
 }
-function useSmallest() {
-  if (!choice.value) return;
-  delete choice.value.width;
-  delete choice.value.height;
-}
-function set(key: 'width' | 'height', value: Length | null) {
-  if (choice.value && value) choice.value[key] = value;
+/** The user's own pieces that nothing was put on. */
+const unused = computed(() => plan.value?.unusedPieces ?? []);
+const unusedWords = (u: { key: string; index: number; label: string }) => {
+  const size = store.project?.plan.pieces?.[u.key]?.[u.index]?.size;
+  return `${u.label}: your piece ${u.index + 1}${size ? ` (${inches.value(size.width.mm)} × ${inches.value(size.height.mm)})` : ''} is not used: none of the parts left fits on it.`;
+};
+function dropPiece(u: { key: string; index: number }) {
+  if (store.project) removePiece(store.project.plan, u.key, u.index);
 }
 function setStock(key: 'width' | 'height', value: Length | null) {
   const c = choice.value;
@@ -102,7 +118,7 @@ function useProfileStock() {
 <template>
   <v-card v-if="plan && material" class="pa-5" :variant="blank ? 'tonal' : undefined" :color="blank ? 'primary' : undefined">
     <template v-if="blank">
-      <div class="label">{{ own ? 'Stock: your piece' : 'Stock needed (smallest that works)' }}</div>
+      <div class="label">{{ blank.piece.own ? 'Stock: your piece' : 'Stock needed (smallest that works)' }}</div>
       <div class="size">{{ inches(blank.size.width) }} × {{ inches(blank.size.height) }}</div>
       <div class="material">
         {{ inches(material.nominalThickness.mm) }} {{ material.name }}, one piece<template v-if="arrangement"> · {{ arrangement.toLowerCase() }}</template>
@@ -111,18 +127,18 @@ function useProfileStock() {
         {{ mm(Math.round(blank.size.width)) }} × {{ mm(Math.round(blank.size.height)) }} · width (X) × depth (Y) on the machine · measured
         {{ mm(material.measuredThickness.mm) }} thick<template v-if="unmeasured"> (placeholder: measure your sheet before cutting)</template>
       </div>
-      <div v-if="own" class="text-body-2 mt-1">
-        The smallest that works is {{ inches(blank.minimum.width) }} × {{ inches(blank.minimum.height) }}<template v-if="spare">;
-        yours is {{ inches(spare.w) }} wider and {{ inches(spare.h) }} deeper</template>.
+      <div v-if="blank.piece.own" class="text-body-2 mt-1">
+        The parts are packed from its front-left corner with a border of {{ mm(blank.edgeMargin) }}.
       </div>
       <div v-else-if="stock" class="text-body-2 mt-1">
         Cut from stock up to {{ inches(stock.width) }} × {{ inches(stock.height) }}<template v-if="!ownStock && machine">
-          (a {{ inches(machine.defaultSheet.x.mm) }} × {{ inches(machine.defaultSheet.y.mm) }} sheet less the saw cuts)</template>. Fits the parts with {{ mm(blank.edgeMargin) }} of
-        waste around them, the flip pins and the probe spot.
+          (a {{ inches(machine.defaultSheet.x.mm) }} × {{ inches(machine.defaultSheet.y.mm) }} sheet less the saw cuts)</template>. Fits the parts with a border of {{ mm(blank.edgeMargin) }}
+        round them, the flip pins and the probe spot.
       </div>
+      <PieceFields v-if="editable" :blank="blank" />
     </template>
     <template v-else>
-      <PanelTitle icon="setups">Blanks: {{ blanks.length }} pieces of stock, each the smallest that works</PanelTitle>
+      <PanelTitle icon="setups">Blanks: {{ blanks.length }} pieces of stock</PanelTitle>
       <div
         v-for="b in blanks"
         :key="b.id"
@@ -137,7 +153,9 @@ function useProfileStock() {
         <div class="d-flex align-center ga-4">
           <span class="number">{{ b.index }}</span>
           <div class="flex-grow-1">
-            <div class="material">{{ inches(b.size.width) }} × {{ inches(b.size.height) }} <span class="text-medium-emphasis">· {{ b.label }}</span></div>
+            <div class="material">
+              {{ inches(b.size.width) }} × {{ inches(b.size.height) }} <span class="text-medium-emphasis">· {{ b.label }}<template v-if="pieceWords(b)"> · {{ pieceWords(b) }}</template></span>
+            </div>
             <div class="text-body-2 text-medium-emphasis">{{ partNames(b.partIds) }}</div>
           </div>
           <span class="text-body-2 text-right" :class="b.setups.length > 1 ? 'text-warning' : 'text-medium-emphasis'">{{ howItLies(b) }}</span>
@@ -160,17 +178,27 @@ function useProfileStock() {
               <span class="text-medium-emphasis"> · {{ setupOps(setup.operationKeys) }}</span>
             </div>
           </template>
+          <PieceFields v-if="editable" :blank="b" />
         </div>
       </div>
       <div v-if="stock" class="text-caption text-medium-emphasis mt-3">
-        Each is cut from stock up to {{ inches(stock.width) }} × {{ inches(stock.height) }}<template v-if="!ownStock && machine">
+        Each is the smallest that works, cut from stock up to {{ inches(stock.width) }} × {{ inches(stock.height) }}<template v-if="!ownStock && machine">
           (a {{ inches(machine.defaultSheet.x.mm) }} × {{ inches(machine.defaultSheet.y.mm) }} sheet less the saw cuts)</template>, with
-        room for the waste around the parts, the flip pins and the probe spot. Click a blank for its setups.
+        room for the border round the parts, the flip pins and the probe spot, unless it is a piece of your own.
+        Click a blank for its setups<template v-if="editable"> and its piece</template>.
       </div>
     </template>
+    <div v-for="offer in offers" :key="offer.key" class="offer text-body-2 mt-3" data-test="border-offer">
+      <span>{{ offerWords(offer) }} The machine's border is for screws; edge clamps need less.</span>
+      <v-btn variant="outlined" size="small" class="ml-2" data-test="take-border-offer" @click="take(offer)">Use {{ mm(offer.border) }}</v-btn>
+    </div>
+    <div v-for="u in unused" :key="`${u.key}/${u.index}`" class="text-body-2 text-warning mt-3" data-test="unused-piece">
+      {{ unusedWords(u) }}
+      <v-btn v-if="editable" variant="text" size="small" @click="dropPiece(u)">Take it away</v-btn>
+    </div>
     <template v-if="editable && choice">
       <div class="text-body-2 mt-4 mb-2">
-        Largest stock I have{{ ownStock ? ' (as measured)' : ' (nominal sheet from the machine profile; planned a saw cut shorter)' }}
+        The usual piece I put on the machine{{ ownStock ? ' (as measured)' : ' (nominal sheet from the machine profile; planned a saw cut shorter)' }}
       </div>
       <v-row v-if="stock" density="compact" class="stock-fields">
         <v-col cols="6">
@@ -189,12 +217,6 @@ function useProfileStock() {
         </v-col>
       </v-row>
       <v-btn v-if="ownStock" variant="text" size="small" class="mb-2" @click="useProfileStock">Use the machine profile's sheet</v-btn>
-      <v-row v-if="own && blank" density="compact" class="mt-3">
-        <v-col cols="6"><LengthField :model-value="choice.width ?? null" label="Width (X)" @update:model-value="set('width', $event)" /></v-col>
-        <v-col cols="6"><LengthField :model-value="choice.height ?? null" label="Depth (Y)" @update:model-value="set('height', $event)" /></v-col>
-      </v-row>
-      <v-btn v-if="own && blank" variant="outlined" size="small" class="mt-2" @click="useSmallest">Use the smallest size</v-btn>
-      <v-btn v-else-if="blank" variant="outlined" size="small" class="mt-3" @click="useOwn">Enter my own piece</v-btn>
     </template>
   </v-card>
 </template>
@@ -250,5 +272,10 @@ function useProfileStock() {
 }
 .stock-fields {
   max-width: 420px;
+}
+.offer {
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: rgba(var(--v-theme-info), 0.12);
 }
 </style>

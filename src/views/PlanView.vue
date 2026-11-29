@@ -96,6 +96,9 @@ const partRows = computed(() => {
         name: copies > 1 ? `${tagged(part.name, part.tag)} × ${copies}` : partTitle(part),
         size: `${L.value(part.size.width)} × ${L.value(part.size.height)}`,
         material: material ? `${L.value(material.nominalThickness.mm)} ${material.name}` : part.materialId,
+        // A part with grain in a material with grain lies with the sheet's, unless the user lets it lie either way.
+        grained: !!part.grain && !!material?.hasGrain,
+        anyGrain: !!choices.value.parts?.[baseId(part.id)]?.anyGrain,
       },
     ];
   });
@@ -103,8 +106,20 @@ const partRows = computed(() => {
 /** Only what differs from the suggestion is stored. */
 function setCutOut(planned: PartPlan, method: CutMethod) {
   const parts = (choices.value.parts ??= {});
-  if (method === planned.suggested) delete parts[baseId(planned.partId)];
-  else parts[baseId(planned.partId)] = { cutOut: method };
+  const id = baseId(planned.partId);
+  const choice = (parts[id] ??= {});
+  if (method === planned.suggested) delete choice.cutOut;
+  else choice.cutOut = method;
+  if (!Object.keys(choice).length) delete parts[id];
+}
+/** A part with grain that may lie either way on the stock: the layout turns it where that saves stock. */
+function setAnyGrain(planned: PartPlan, on: boolean) {
+  const parts = (choices.value.parts ??= {});
+  const id = baseId(planned.partId);
+  const choice = (parts[id] ??= {});
+  if (on) choice.anyGrain = true;
+  else delete choice.anyGrain;
+  if (!Object.keys(choice).length) delete parts[id];
 }
 function setPocketHoles(method: PocketHoleMethod) {
   if (method === 'kregJig') delete choices.value.pocketHoles;
@@ -277,7 +292,8 @@ const otherWarnings = computed(() => {
   const p = plan.value;
   if (!p) return [];
   const onRows = new Set(p.operations.flatMap((o) => o.warnings.map((w) => w.message)));
-  return p.warnings.filter((w) => !onRows.has(w.message));
+  // A piece of the user's own that is not used is said on the stock card, where it can be taken away.
+  return p.warnings.filter((w) => !onRows.has(w.message) && w.code !== 'pieceUnused');
 });
 
 const WARNING_TITLES: Record<string, string> = {
@@ -287,7 +303,6 @@ const WARNING_TITLES: Record<string, string> = {
   chosenToolGone: 'Chosen bit no longer in the shop',
   blankTooSmall: 'Blank too small',
   outsideCuttingArea: 'Outside the cutting area',
-  tightMargins: 'Tight edge waste',
   pinHolesShallow: 'Pin holes need drilling deeper',
   stockTooSmall: 'Does not fit the machine',
   probeSpotMoved: 'Probe spot moved',
@@ -582,6 +597,16 @@ const checks = computed<Check[]>(() => {
                   @update:model-value="setCutOut(row.planned, $event)"
                 />
                 <span v-else>{{ cutMethodLabel(row.planned.cutOut) }}</span>
+                <v-checkbox
+                  v-if="row.grained && row.planned.cutOut === 'cnc'"
+                  :model-value="row.anyGrain"
+                  label="Either way on the grain"
+                  density="compact"
+                  hide-details
+                  data-test="any-grain"
+                  :aria-label="`Either way on the grain: ${row.name}`"
+                  @update:model-value="setAnyGrain(row.planned, !!$event)"
+                />
               </td>
               <td class="text-body-2" data-label="Then">
                 <div v-for="step in row.planned.steps" :key="step.label">

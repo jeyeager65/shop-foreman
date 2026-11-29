@@ -62,6 +62,13 @@ describe('app screens', () => {
     // Hanging the doors is not a Plan row: the kit is on Build's Install tab.
     expect(plan).not.toContain('Hang doors');
 
+    // On the LowRider 3's 24" piece the two doors do not go side by side with the machine's border: a smaller one is offered, and taken.
+    expect(plan).toContain('3/4" MDF: with a border of 16 mm its parts go on one piece, not 2.');
+    host.querySelector<HTMLElement>('[data-test="take-border-offer"]')!.click();
+    await settle();
+    expect(host.textContent).not.toContain('its parts go on one piece');
+    expect(host.textContent).toContain('Fits the parts with a border of 16 mm');
+
     const make = await go('/make');
     expect(make).toContain('doors-setup-1-back.gcode');
     expect(make).toContain('doors-setup-2-front.gcode');

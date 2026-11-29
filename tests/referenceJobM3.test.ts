@@ -11,7 +11,7 @@ import type { PlanWarning, PocketHoleMethod, Project } from '@/model';
 import { activeMachine } from '@/plan';
 import { applyCabinetLayout, createBaseCabinetProject, createShopCabinetProject } from '@/samples/cabinet';
 import { DEFAULT_UNIT_PREFERENCES, formatLength, len } from '@/units';
-import { lowRiderJobShop } from './lowRider';
+import { lowRiderJobShop, withBordersTaken } from './lowRider';
 
 /** A cut through the stock goes this far past its bottom (the machine's `throughExtra`). */
 const THROUGH_EXTRA = LOWRIDER_3.throughExtra;
@@ -47,7 +47,7 @@ describe.each(references)('milestone 3 reference job: $name', ({ make, pockets, 
   const shop = lowRiderJobShop();
   const project = make();
   if (pockets === 'cncAssisted') project.plan.pocketHoles = pockets;
-  const job = buildJob(project, shop);
+  const job = buildJob(withBordersTaken(project, shop), shop);
   const all = [...job.parts, ...job.cabinetParts];
   const lists = buildLists(job, project, shop, L);
   const onCnc = (partId: string) => (job.plan.parts.find((p) => p.partId === partId)?.cutOut ?? 'cnc') === 'cnc';
@@ -146,7 +146,7 @@ describe('the shop cabinet as asked for', () => {
   const shop = lowRiderJobShop();
   const project = createShopCabinetProject();
   const cabinet = cabinetsOf(project)[0]!;
-  const job = buildJob(project, shop);
+  const job = buildJob(withBordersTaken(project, shop), shop);
   const lists = buildLists(job, project, shop, L);
 
   it('is 24" x 30" x 22-1/2" with a flat bottom, through screws and an applied 1/4" back', () => {

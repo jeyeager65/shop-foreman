@@ -5,15 +5,14 @@ import { LOWRIDER_3 } from './lowRider';
 import { ROUTERS, dialRpm, routerDial, routerRangeNote } from '@/libraries';
 import { throughDepth } from '@/plan';
 import { MAX_LINE, fitLine } from '@/post/fluidnc';
-import { createVanityProject } from '@/samples/vanity';
-import { lowRiderJobShop } from './lowRider';
+import { clampedVanity, lowRiderJobShop } from './lowRider';
 
 /** A cut through the stock goes this far past its bottom (the machine's `throughExtra`). */
 const THROUGH_EXTRA = LOWRIDER_3.throughExtra;
 
 const shop = lowRiderJobShop();
 const machine = shop.machines[0]!;
-const job = buildJob(createVanityProject(), shop);
+const job = buildJob(clampedVanity(), shop);
 const THICKNESS = 19;
 
 interface Line {
@@ -338,7 +337,7 @@ describe('line length', () => {
 describe('machine without a Z home', () => {
   const plainShop = lowRiderJobShop();
   plainShop.machines[0]!.homeZForBitChange = false;
-  const files = buildJob(createVanityProject(), plainShop).files;
+  const files = buildJob(clampedVanity(), plainShop).files;
 
   it('lifts to the safe height for bit changes and asks for room before the first probe', () => {
     for (const file of files) {
@@ -364,7 +363,7 @@ describe('single-touch probing', () => {
   it('probes once when the profile has no slow feed', () => {
     const single = lowRiderJobShop();
     single.machines[0]!.probe.slowFeed = 0;
-    const text = buildJob(createVanityProject(), single).files[0]!.text;
+    const text = buildJob(clampedVanity(), single).files[0]!.text;
     const lines = text.split('\n');
     const at = lines.indexOf('G91');
     expect(lines.slice(at, at + 4)).toEqual(['G91', 'G38.2 Z-80 F180 P0.5', 'G90', 'G0 Z5']);
@@ -397,7 +396,7 @@ describe('router dial', () => {
   it('comes from the machine, so changing the router changes the messages, not the bits', () => {
     const other = lowRiderJobShop();
     other.machines[0]!.router = structuredClone(dewalt);
-    const text = buildJob(createVanityProject(), other).files[0]!.text;
+    const text = buildJob(clampedVanity(), other).files[0]!.text;
     // The starter bits ask for 14000 RPM: dial 2 on the Kobalt, the DeWalt's lowest (16000) on its dial 1.
     expect(text).toContain('M0 (MSG, Remove probe. Router ON, dial 1.)');
     expect(job.files[0]!.text).toContain('M0 (MSG, Remove probe. Router ON, dial 2.)');
@@ -407,7 +406,7 @@ describe('router dial', () => {
 describe('settings block (FluidNC parameters)', () => {
   const paramShop = lowRiderJobShop();
   paramShop.machines[0]!.postOptions = { parameters: true };
-  const paramJob = buildJob(createVanityProject(), paramShop);
+  const paramJob = buildJob(clampedVanity(), paramShop);
 
   it('is off unless asked for', () => {
     for (const file of job.files) expect(file.text).not.toContain('#<');
@@ -486,7 +485,7 @@ describe('a through cut goes past the bottom of the stock', () => {
   const cutoutOf = (extra: number) => {
     const s = lowRiderJobShop();
     s.machines[0]!.throughExtra = extra;
-    const front = buildJob(createVanityProject(), s).files.find((f) => f.name.includes('front'))!;
+    const front = buildJob(clampedVanity(), s).files.find((f) => f.name.includes('front'))!;
     const cutout = linesOf(front.text).filter((l) => l.op === 'Cutout');
     const zs = cutout.map((l) => word(l.text, 'Z')).filter((z): z is number => z !== undefined && z < 0);
     return { deepest: Math.min(...zs), levels: new Set(zs.filter((z) => z !== -16)).size, lines: cutout.length, tabTops: zs.filter((z) => z === -16).length };

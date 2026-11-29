@@ -1,13 +1,13 @@
 import { arrangementOf } from './arrangement';
 import { describe, expect, it } from 'vitest';
-import { buildJob } from '@/job/buildJob';
+import { buildJob, jobBorderOffers } from '@/job/buildJob';
 import { buildChecklist } from '@/job/checklist';
 import { deriveParts, doorSetOf } from '@/design';
 import type { Project, RouterBit } from '@/model';
 import { resolvePlan } from '@/plan';
 import { createVanityProject } from '@/samples/vanity';
 import { len } from '@/units';
-import { lowRiderJobShop } from './lowRider';
+import { clampedVanity, lowRiderJobShop, withBordersTaken } from './lowRider';
 
 const shop = lowRiderJobShop();
 /**
@@ -28,7 +28,7 @@ const planFor = (project: Project, s = shop) => {
 const op = (plan: ReturnType<typeof planFor>, kind: string) => plan.operations.find((o) => o.kind === kind)!;
 
 describe('vanity plan', () => {
-  const plan = planFor(createVanityProject());
+  const plan = planFor(clampedVanity());
 
   it('lists every operation with its face, method and bits', () => {
     expect(plan.operations.map((o) => [o.kind, o.face, o.method, o.clearToolId, o.cleanupToolId])).toEqual([
@@ -182,11 +182,17 @@ describe('plan choices', () => {
     expect(plan.operations.some((o) => o.kind === 'pinHole')).toBe(false);
   });
 
-  it('warns when the user\'s own piece is too small', () => {
+  it('passes over a piece of the user\'s own that no part fits on, and says so', () => {
     const project = createVanityProject();
-    project.plan.blank.width = len('20"');
-    project.plan.blank.height = len('30"');
-    expect(planFor(project).warnings.some((w) => w.code === 'blankTooSmall')).toBe(true);
+    project.plan.pieces = { 'all|mdf-3-4': [{ size: { width: len('20"'), height: len('30"') } }, { size: { width: len('8"'), height: len('30"') } }] };
+    // The first takes one door; the second is too narrow for the other.
+    const plan = planFor(project);
+    expect(plan.blanks.map((b) => b.partIds.length)).toEqual([1, 1]);
+    expect(plan.warnings.some((w) => w.code === 'blankTooSmall')).toBe(false);
+    expect(plan.unusedPieces).toEqual([{ key: 'all|mdf-3-4', index: 1, label: '3/4" MDF' }]);
+    expect(plan.warnings.filter((w) => w.code === 'pieceUnused').map((w) => w.message)).toEqual(['3/4" MDF: your piece 2 is not used: none of the parts left fits on it.']);
+    // The door it was meant for goes on a blank cut from the usual piece.
+    expect(plan.blanks.map((b) => b.piece)).toEqual([{ key: 'all|mdf-3-4', index: 0, own: true }, { key: 'all|mdf-3-4', index: 2, own: false }]);
   });
 
   /** The vanity project with a given largest piece of stock, X x Y. */
@@ -204,19 +210,27 @@ describe('plan choices', () => {
     expect(plan.minimumBlank.height).toBeCloseTo(27.5 * 25.4, 6);
     expect(plan.blank).toMatchObject(plan.minimumBlank);
     expect(plan.layout).toMatchObject({ arrangement: 'row', edgeMargin: 20 });
-    expect(plan.warnings.some((w) => ['blankTooSmall', 'tightMargins', 'stockTooSmall'].includes(w.code))).toBe(false);
+    expect(plan.warnings.some((w) => ['blankTooSmall', 'stockTooSmall'].includes(w.code))).toBe(false);
   });
 
-  it('squeezes the edge waste to fit the default 24" x 48" sheet, planned 1/8" short for the saw cuts', () => {
-    const plan = planFor(createVanityProject());
+  it('never squeezes the border: on the default 24" x 48" sheet, planned 1/8" short for the saw cuts, the doors are a blank each', () => {
+    const project = createVanityProject();
+    const plan = planFor(project);
     expect(plan.layout.stock.width).toBeCloseTo(23.875 * 25.4, 6);
     expect(plan.layout.stock.height).toBeCloseTo(47.875 * 25.4, 6);
+    expect(plan.blanks.map((b) => [b.partIds.length, b.edgeMargin])).toEqual([[1, 20], [1, 20]]);
+    // 23-7/8" less the doors and the 20 mm between them leaves 16.2 mm a side: a border of 16 is offered.
+    const job = buildJob(project, shop);
+    expect(jobBorderOffers(project, shop, job)).toEqual([{ key: 'all|mdf-3-4', label: '3/4" MDF', border: 16, indices: [0], from: 2, to: 1, biggerFrom: 0, biggerTo: 0 }]);
+  });
+
+  it('with the offered border taken, the doors are side by side on one blank', () => {
+    const plan = planFor(clampedVanity());
     expect(plan.layout.arrangement).toBe('row');
-    // 23-7/8" less the doors and the 20 mm between them leaves 16.2 mm a side; stepped to 16
     expect(plan.layout.edgeMargin).toBe(16);
     expect(plan.blank.width).toBeCloseTo(23.875 * 25.4, 6);
     expect(plan.blank.height).toBeCloseTo(27.5 * 25.4, 6);
-    expect(plan.warnings.filter((w) => w.code === 'tightMargins')).toHaveLength(1);
+    expect(plan.blanks).toHaveLength(1);
     expect(plan.warnings.some((w) => w.code === 'blankTooSmall' || w.code === 'stockTooSmall')).toBe(false);
   });
 
@@ -239,7 +253,7 @@ describe('plan choices', () => {
   });
 
   it('takes an entered stock size as measured, with no trim', () => {
-    const plan = planFor(withStock('24"', '48"'));
+    const plan = planFor(withBordersTaken(withStock('24"', '48"'), shop));
     expect(plan.layout.stock.width).toBeCloseTo(609.6, 6);
     expect(plan.blank.width).toBeCloseTo(609.6, 6);
     expect(plan.layout.edgeMargin).toBe(17.5);
@@ -276,17 +290,21 @@ describe('plan choices', () => {
 
   it('plans on an entered piece as it is', () => {
     const own = createVanityProject();
-    own.plan.blank.width = len('28"');
-    own.plan.blank.height = len('30"');
+    own.plan.pieces = { 'all|mdf-3-4': [{ size: { width: len('28"'), height: len('30"') } }] };
     const larger = planFor(own);
     expect(larger.blank.width).toBeCloseTo(711.2, 6);
     expect(larger.blank.height).toBeCloseTo(762, 6);
-    expect(larger.minimumBlank).toEqual(planFor(createVanityProject()).minimumBlank);
-    expect(larger.warnings.some((w) => w.code === 'tightMargins')).toBe(false);
+    // What the parts take of it, from its front: the doors turned (MDF has no grain), one behind the other, which
+    // leaves more of the piece than side by side, and room for the front pin.
+    expect(larger.minimumBlank.width).toBe(larger.blank.width);
+    expect(larger.minimumBlank.height).toBeCloseTo(25.25 * 25.4, 6);
+    expect(larger.setups[1]!.placements.every((p) => p.turned)).toBe(true);
+    expect(larger.layout.edgeMargin).toBe(20);
+    // From the piece's left border, not centred on it.
+    expect(Math.min(...larger.setups[1]!.placements.map((p) => p.origin.x))).toBeCloseTo(20, 6);
 
     const narrow = createVanityProject();
-    narrow.plan.blank.width = len('13"');
-    narrow.plan.blank.height = len('56"');
+    narrow.plan.pieces = { 'all|mdf-3-4': [{ size: { width: len('13"'), height: len('56"') } }] };
     expect(planFor(narrow).layout.arrangement).toBe('column');
   });
 
@@ -303,7 +321,7 @@ describe('flip pin holes and the bit\'s cutting length', () => {
     const shop = lowRiderJobShop();
     const bit = shop.tools.find((t) => t.id === 'endmill-1-4')!;
     if (bit.shape.kind === 'endMill') bit.shape.cuttingLength = flutes ? len(flutes) : null;
-    return buildJob(createVanityProject(), shop);
+    return buildJob(clampedVanity(), shop);
   };
   const pinDepth = (text: string) => {
     const lines = text.split('\n');

@@ -11,7 +11,7 @@ import { activeMachine } from '@/plan';
 import { createFaceFrameRunProject, createShopReferenceProject } from '@/samples/cabinet';
 import { exportProject, parseProjectFile, serializeProjectFile } from '@/storage/projectFile';
 import { DEFAULT_UNIT_PREFERENCES, formatLength } from '@/units';
-import { lowRiderJobShop } from './lowRider';
+import { lowRiderJobShop, withBordersTaken } from './lowRider';
 
 /** A cut through the stock goes this far past its bottom (the machine's `throughExtra`). */
 const THROUGH_EXTRA = LOWRIDER_3.throughExtra;
@@ -34,7 +34,7 @@ const machine = activeMachine(shop);
 
 function built(project: Project) {
   const started = performance.now();
-  const job = buildJob(project, shop);
+  const job = buildJob(withBordersTaken(project, shop), shop);
   const ms = performance.now() - started;
   const all = [...job.cabinetParts, ...job.parts];
   const lists = buildLists(job, project, shop, L);

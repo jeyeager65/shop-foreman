@@ -159,7 +159,7 @@ export interface MachineProfile {
     partSpacing: Mm;
     /** Pin centre from the blank's front and back edges. */
     pinInset: Mm;
-    /** Waste kept between the parts and the blank's edges: room for the cut and for holding the blank down. */
+    /** The border kept clear of parts at a piece's edges: room for the cut and for what holds the piece down. Never squeezed; a piece may have its own (`PieceChoice.border`). */
     edgeMargin?: Mm;
     /**
      * How much shorter than nominal the default sheet really is in each direction,

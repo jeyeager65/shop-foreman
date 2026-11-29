@@ -10,7 +10,7 @@ import type { ConstructionStyle, PlanWarning, PocketHoleMethod } from '@/model';
 import { activeMachine } from '@/plan';
 import { createBaseCabinetProject } from '@/samples/cabinet';
 import { DEFAULT_UNIT_PREFERENCES, formatLength } from '@/units';
-import { lowRiderJobShop } from './lowRider';
+import { lowRiderJobShop, withBordersTaken } from './lowRider';
 
 /** A cut through the stock goes this far past its bottom (the machine's `throughExtra`). */
 const THROUGH_EXTRA = LOWRIDER_3.throughExtra;
@@ -30,7 +30,7 @@ function referenceJob(style: ConstructionStyle, pockets: PocketHoleMethod) {
   const shop = lowRiderJobShop();
   const project = createBaseCabinetProject(style);
   if (pockets === 'cncAssisted') project.plan.pocketHoles = pockets;
-  const job = buildJob(project, shop);
+  const job = buildJob(withBordersTaken(project, shop), shop);
   return { shop, project, job, all: [...job.parts, ...job.cabinetParts], lists: buildLists(job, project, shop, L) };
 }
 

@@ -7,19 +7,17 @@ export type Method = 'cnc' | 'handheldRouter' | 'byHand';
 /** Stored: only what the user chose. Everything else is resolved from the design. */
 export interface PlanChoices {
   strategy: 'fastest' | 'fewestBitChanges';
-  /**
-   * The piece on the machine. Width and height are only stored when the user enters
-   * their own piece; without them the planner uses the smallest blank that works.
-   * They apply only to a job that comes out as one blank; with several, each is the
-   * smallest that works.
-   */
   blank: {
-    width?: Length;
-    height?: Length;
     materialId: Id;
-    /** The largest piece of stock on hand. Default: the machine profile's sheet. */
+    /** The usual piece of stock put on the machine: every blank is cut from one, but where it has a piece of its own (`pieces`). Default: the machine profile's sheet. */
     stock?: { width: Length; height: Length };
   };
+  /**
+   * What is put on the machine where it is not the usual piece with the usual border: by batch and material
+   * (`pieceKey`), the first for that material's first blank, and so on. Left out, or an empty entry: the
+   * smallest blank that works, cut from the usual piece, with the machine's border.
+   */
+  pieces?: Record<string, PieceChoice[]>;
   /** Keyed by OperationKey. A missing key means the planner picks. */
   operations: Record<OperationKey, OperationChoice>;
   /** Default: on for up-cut bits. */
@@ -91,6 +89,21 @@ export type PocketCoverWhere = 'outside' | 'behindDoor' | 'inDrawer' | 'all';
 
 export interface PartChoice {
   cutOut?: CutMethod;
+  /** The part may lie either way on the stock whatever its grain: the design's grain stays as it is. */
+  anyGrain?: boolean;
+}
+
+/** One piece of stock on the machine, as far as the user chose it. */
+export interface PieceChoice {
+  /**
+   * A piece of the user's own, as it lies on the machine: across (X) and front to back (Y). It is then the
+   * blank, whole, the parts packed from its front-left corner. Left out: the smallest blank that works.
+   */
+  size?: { width: Length; height: Length };
+  /** The machine axis the grain of a piece of the user's own runs along. Left out: its longer side's. */
+  grain?: 'x' | 'y';
+  /** The border kept clear of parts at its edges, where it is not the machine's (edge clamps need less than screws). */
+  border?: Length;
 }
 
 /** What does a step on a part after, or besides, its cut-out. */
@@ -201,7 +214,8 @@ export interface PlanWarning {
     /** The bit chosen for a row is no longer in the shop profile; another is used. */
     | 'chosenToolGone'
     | 'blankTooSmall'
-    | 'tightMargins'
+    /** A piece of the user's own that none of the parts left fitted on. */
+    | 'pieceUnused'
     | 'pinHolesShallow'
     | 'stockTooSmall'
     | 'outsideCuttingArea'
@@ -265,10 +279,15 @@ export interface PlannedBlank {
   materialId: Id;
   /** The blank as it lies on the machine: X, Y and measured thickness. */
   size: { width: Mm; height: Mm; thickness: Mm };
-  /** The smallest blank its parts, flip pins and probe spot fit on, within the stock on hand. */
+  /**
+   * The smallest blank its parts, flip pins and probe spot fit on, within the usual piece. On a piece of the
+   * user's own: the piece's width, and how much of its length the parts take from its front.
+   */
   minimum: { width: Mm; height: Mm };
-  /** The border actually kept clear of parts at the blank's edges. Where each part lies is in its setups. */
+  /** The border kept clear of parts at the blank's edges. Where each part lies is in its setups. */
   edgeMargin: Mm;
+  /** Where the user's choice for it is stored (`PlanChoices.pieces[key][index]`), and whether it is a piece of the user's own. */
+  piece: { key: string; index: number; own: boolean };
   /**
    * Set for a material with grain: the machine axis the sheet's grain runs along on
    * this blank. Every part on it lies with its own grain the same way.
@@ -287,8 +306,10 @@ export interface ResolvedPlan {
    * the parts need within the stock size. Milestone 1's doors come out as one.
    */
   blanks: PlannedBlank[];
-  /** The largest piece of stock on hand: every blank is cut from one. */
+  /** The usual piece of stock: every blank is cut from one, but where it has a piece of its own. */
   stock: { width: Mm; height: Mm };
+  /** The user's own pieces that no part left fitted, and so are not used: by where they are stored. */
+  unusedPieces: { key: string; index: number; label: string }[];
   operations: Operation[];
   /** One per part of the job: the fronts first, then case, frame and drawer box parts. */
   parts: PartPlan[];

@@ -8,7 +8,7 @@ import type { ConstructionStyle, Part, PlannedBlank, Project, Shop } from '@/mod
 import { createBaseCabinetProject } from '@/samples/cabinet';
 import { createVanityProject } from '@/samples/vanity';
 import { formatLength, len } from '@/units';
-import { lowRiderJobShop } from './lowRider';
+import { lowRiderJobShop, withBordersTaken } from './lowRider';
 
 const frac = (mm: number) => formatLength(mm, { kind: 'fractionalInch', denominator: 32 });
 
@@ -16,7 +16,7 @@ function jobFor(style: ConstructionStyle, change?: (project: Project, shop: Shop
   const shop = lowRiderJobShop();
   const project = createBaseCabinetProject(style);
   change?.(project, shop);
-  const job = buildJob(project, shop);
+  const job = buildJob(withBordersTaken(project, shop), shop);
   const parts = new Map([...job.parts, ...job.cabinetParts].map((p) => [p.id, p]));
   return { job, parts, shop };
 }
@@ -267,10 +267,8 @@ describe('the frameless reference cabinet on its blanks', () => {
     // Three on each MDF blank, and one on each of the others: the 1/8" bit for the holes and the groove, then the 1/4".
     expect(job.plan.summary.toolChanges).toBe(9);
     expect(job.plan.summary.machineSeconds).toBeGreaterThan(0);
-    expect(job.plan.warnings.filter((w) => w.code === 'tightMargins').map((w) => w.message.split(':')[0])).toEqual([
-      '3/4" Plywood, 1 of 2',
-      '3/4" Plywood, 2 of 2',
-    ]);
+    // A side is too wide for the 24" piece with the machine's 20 mm border: the two plywood blanks have the 17 mm that was offered.
+    expect(job.plan.blanks.map((b) => b.edgeMargin)).toEqual([20, 20, 17, 17, 20]);
   });
 });
 
@@ -310,20 +308,24 @@ describe('the face frame reference cabinet on its blanks', () => {
 });
 
 describe('one blank or several', () => {
-  it("uses the user's own piece only when the job is one blank", () => {
+  it("uses a piece of the user's own for the blank it is given to, whole", () => {
     const own = createVanityProject();
-    own.plan.blank.width = len('28"');
-    own.plan.blank.height = len('30"');
+    own.plan.pieces = { 'all|mdf-3-4': [{ size: { width: len('28"'), height: len('30"') } }] };
     const one = buildJob(own, lowRiderJobShop()).plan.blanks;
     expect(one).toHaveLength(1);
     expect([one[0]!.size.width, one[0]!.size.height].map(frac)).toEqual(['28"', '30"']);
 
+    // The second piece of 3/4" plywood is the user's; every other blank is still the smallest that works.
     const { job } = jobFor('frameless', (project) => {
-      project.plan.blank.width = len('28"');
-      project.plan.blank.height = len('30"');
+      project.plan.pieces = { 'all|plywood-3-4': [{}, { size: { width: len('28"'), height: len('40"') } }] };
     });
-    expect(job.plan.blanks.length).toBeGreaterThan(1);
-    for (const b of job.plan.blanks) expect(b.size).toMatchObject(b.minimum);
+    const plywood = job.plan.blanks.filter((b) => b.materialId === PLYWOOD_3_4_ID);
+    expect(plywood.map((b) => b.piece)).toEqual([
+      { key: 'all|plywood-3-4', index: 0, own: false },
+      { key: 'all|plywood-3-4', index: 1, own: true },
+    ]);
+    expect([plywood[1]!.size.width, plywood[1]!.size.height].map(frac)).toEqual(['28"', '40"']);
+    for (const b of job.plan.blanks.filter((x) => !x.piece.own)) expect(b.size).toMatchObject(b.minimum);
   });
 
   it('does not turn a part across the grain to make it fit: it gets a blank that says the stock is too small', () => {

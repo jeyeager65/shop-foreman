@@ -1,19 +1,23 @@
 /**
- * Which pieces of stock the CNC parts are cut from: the parts grouped by material,
- * then nested as rectangles onto as many blanks as they need within the stock size.
- * Each blank gets its own layout, setups and flip.
+ * Which pieces of stock the CNC parts are cut from: the parts grouped by material, then packed as rectangles
+ * onto as many blanks as they need. A blank is cut from the usual piece of stock, the smallest that works, or
+ * is a piece of the user's own, whole (`PlanChoices.pieces`): the pieces of a material are filled one after
+ * another. Each blank gets its own layout, setups and flip.
  *
- * Grain: a sheet's grain is taken to run along its longer side. A part with grain
- * always lies with its grain along the sheet's, which may mean a quarter turn on the
- * blank; it is never turned across it. A part with no grain (MDF) may be turned freely.
+ * Grain: the usual piece's grain is taken to run along its longer side; a piece of the user's own says which way
+ * its grain runs. A part with grain lies with its grain along the piece's, which may mean a quarter turn on the
+ * blank, and is never turned across it unless the user said it may lie either way. A part with no grain (MDF)
+ * may be turned freely.
  */
-import type { Id, MachineProfile, Mm, Operation, Part, PlannedBlank, Project, Shop } from '@/model';
+import { baseId } from '@/design/tags';
+import type { Id, MachineProfile, Mm, Operation, Part, PieceChoice, PlanChoices, PlannedBlank, Project, Shop } from '@/model';
 import { nominalText } from '@/units';
 import { needsTiling } from './parts';
+import { setPiece } from './pieces';
+import { type BlankLayout, LEAST_BORDER, borderOf, chooseLayout, layoutOn, needsFlip, planSetups, probeOnBlank } from './setups';
 
 /** How the layout says its parts do not fit the sheet (`chooseLayout`): never passed on for a part on a blank of its own. */
 const SHEET_TOO_SMALL = 'These parts do not fit on one piece of your stock';
-import { type BlankLayout, chooseLayout, needsFlip, placeOn, planSetups, probeOnBlank } from './setups';
 
 type Size = { width: Mm; height: Mm };
 
@@ -27,8 +31,16 @@ interface Fit {
   grainAxis?: 'x' | 'y';
   ops: Operation[];
   layout: BlankLayout;
-  /** False when even this layout does not fit the stock; the blank then carries the warning. */
+  /** False when even this layout does not fit the piece; the blank then carries the warning. */
   fits: boolean;
+  /** Set on a piece of the user's own: how much of its length the parts take, from its front. */
+  used?: Mm;
+}
+
+/** A blank's parts and layout, and which of its material's pieces it is. */
+interface Bin {
+  fit: Fit;
+  index: number;
 }
 
 const turnedCopy = (part: Part): Part => ({ ...part, size: { ...part.size, width: part.size.height, height: part.size.width } });
@@ -45,7 +57,14 @@ export function operationsFor(operations: Operation[], parts: Part[], tiled = fa
   return tiled || needsFlip(own, parts) ? [...own, ...operations.filter((o) => o.kind === 'pinHole')] : own;
 }
 
+/**
+ * Where the user's choices for a material's pieces are stored (`PlanChoices.pieces`): by the batch in hand, so
+ * each batch has pieces of its own, and by material. Wooden handles are cut on blanks of their own.
+ */
+export const pieceKey = (plan: Pick<PlanChoices, 'batchId'>, materialId: Id, handles = false): string => `${plan.batchId ?? 'all'}|${materialId}${handles ? '|handles' : ''}`;
+
 interface Group {
+  key: string;
   /** Wooden handles are cut apart from the cabinet's parts: on blanks of their own, even of the same material. */
   handles: boolean;
   materialId: Id;
@@ -56,35 +75,27 @@ interface Group {
 }
 
 /**
- * The ways a set of parts may lie on a blank, most wanted first. Parts with grain lie with it along the sheet's,
- * one way or the other; parts with none are the layout's to turn, each on its own.
+ * The ways a set of parts may lie on a blank cut from the usual piece, most wanted first. Parts with grain lie
+ * with it along the sheet's, one way or the other; parts with none are the layout's to turn, each on its own.
  */
 function orientations(parts: Part[], grained: boolean, stock: Size): { turned: Set<Id>; grainAxis?: 'x' | 'y'; stock: Size; fixed: boolean }[] {
   if (grained) {
     const long = Math.max(stock.width, stock.height);
     const short = Math.min(stock.width, stock.height);
-    const ids = (test: (p: Part) => boolean) => new Set(parts.filter(test).map((p) => p.id));
     // The sheet's grain along the machine's Y first (a 24 x 48 lies that way), then along X.
     return [
-      { turned: ids((p) => p.grain === 'width'), grainAxis: 'y', stock: { width: short, height: long }, fixed: true },
-      { turned: ids((p) => p.grain === 'height'), grainAxis: 'x', stock: { width: long, height: short }, fixed: true },
+      { turned: acrossGrain(parts, 'y'), grainAxis: 'y', stock: { width: short, height: long }, fixed: true },
+      { turned: acrossGrain(parts, 'x'), grainAxis: 'x', stock: { width: long, height: short }, fixed: true },
     ];
   }
   return [{ turned: new Set<Id>(), stock, fixed: false }];
 }
 
-/**
- * Plans the blanks for the parts the CNC cuts out. `operations` are the job's; each
- * blank's setups take the ones that touch its parts.
- */
-export function planBlanks(
-  project: Project,
-  shop: Shop,
-  machine: MachineProfile,
-  operations: Operation[],
-  parts: Part[],
-  stock: Size,
-): PlannedBlank[] {
+/** The parts that need a quarter turn for their grain to run along this axis of the machine. */
+const acrossGrain = (parts: Part[], axis: 'x' | 'y') => new Set(parts.filter((p) => p.grain === (axis === 'y' ? 'width' : 'height')).map((p) => p.id));
+
+/** The grouping and the packing, shared by the plan's blanks and by what a smaller border would save. */
+function nester(project: Project, shop: Shop, machine: MachineProfile, operations: Operation[], parts: Part[], stock: Size) {
   const order = new Map(parts.map((p, i) => [p.id, i]));
   const inOrder = (list: Part[]) => [...list].sort((a, b) => order.get(a.id)! - order.get(b.id)!);
 
@@ -96,6 +107,7 @@ export function planBlanks(
       const material = shop.materials.find((m) => m.id === part.materialId);
       if (!material) throw new Error(`Material not found: ${part.materialId}`);
       group = {
+        key: pieceKey(project.plan, material.id, handles),
         handles,
         materialId: material.id,
         thickness: material.measuredThickness.mm,
@@ -109,31 +121,53 @@ export function planBlanks(
   }
 
   const cutting = { width: machine.cuttingArea.x.mm, height: machine.cuttingArea.y.mm, tileLength: machine.tiling?.maxLength.mm };
-  const fitOn = (group: Group, list: Part[], force = false, quick = false): Fit | null => {
+  /** A part with grain that the user said may lie either way. */
+  const anyGrain = (part: Part) => !!project.plan.parts?.[baseId(part.id)]?.anyGrain;
+
+  const fitOn = (group: Group, list: Part[], piece: PieceChoice, force = false, quick = false): Fit | null => {
     const set = inOrder(list);
     // One part too long for the cutting area has a blank of its own, cut in two set-ups along Y.
     const tile = set.length === 1 && needsTiling(set[0]!, cutting);
     const ops = operationsFor(operations, set, tile);
+    const border = piece.border?.mm;
+    // What the layout may turn: everything of a material with no grain, and of one with grain what the user said.
+    const free: true | Set<Id> = group.grained ? new Set(set.filter(anyGrain).map((p) => p.id)) : true;
+    const total = set.reduce((sum, p) => sum + area(p), 0);
+    // Turned for its grain and by the layout: a part turned twice lies as designed.
+    const lie = (forGrain: Set<Id>, found: BlankLayout) => {
+      const turned = new Set([...forGrain].filter((id) => !found.turned.has(id)).concat([...found.turned].filter((id) => !forGrain.has(id))));
+      return { turned, laid: set.map((p) => (turned.has(p.id) ? turnedCopy(p) : p)) };
+    };
+    // The probe plate sits on a part where one has room for it; where none has, the blank's front corner is kept clear of parts.
+    const probed = (forGrain: Set<Id>, layout: BlankLayout) => {
+      const tried = lie(forGrain, layout);
+      return probeOnBlank(planSetups(ops, tried.laid, { ...layout.blank, thickness: group.thickness }, machine, layout.placements, tried.turned).warnings);
+    };
+
+    if (piece.size) {
+      // A piece of the user's own, as it lies on the machine: its grain along the axis it says.
+      const size = { width: piece.size.width.mm, height: piece.size.height.mm };
+      if (total > size.width * size.height && !force) return null;
+      const grainAxis = group.grained ? (piece.grain ?? (size.height >= size.width ? 'y' : 'x')) : undefined;
+      const forGrain = grainAxis ? acrossGrain(set, grainAxis) : new Set<Id>();
+      const asLaid = set.map((p) => (forGrain.has(p.id) ? turnedCopy(p) : p));
+      let found = layoutOn(ops, asLaid, size, machine, { free, quick, border, tile });
+      if (found.fits && !probed(forGrain, found.layout)) found = layoutOn(ops, asLaid, size, machine, { free, quick, border, tile, probeCorner: true });
+      if (!found.fits && !force) return null;
+      return { parts: set, ...lie(forGrain, found.layout), ...(grainAxis ? { grainAxis } : {}), ops, layout: found.layout, fits: found.fits, used: found.used };
+    }
+
     let first: Fit | null = null;
     // Quick no: more part than sheet.
-    const tooMuch = set.reduce((sum, p) => sum + area(p), 0) > stock.width * stock.height;
+    const tooMuch = total > stock.width * stock.height;
     for (const way of orientations(set, group.grained, stock)) {
       if (tooMuch && !force) break;
-      const forGrain = set.map((p) => (way.turned.has(p.id) ? turnedCopy(p) : p));
-      // Turned for its grain, or by the layout where it has none.
-      const lie = (found: BlankLayout) => {
-        const turned = new Set([...way.turned, ...found.turned]);
-        return { turned, laid: set.map((p) => (turned.has(p.id) ? turnedCopy(p) : p)) };
-      };
-      // The probe plate sits on a part where one has room for it; where none has, the blank's front corner is kept clear of parts.
-      let layout = chooseLayout(ops, forGrain, machine, way.stock, way.fixed, tile, !group.grained, quick);
-      const tried = lie(layout);
-      if (!probeOnBlank(planSetups(ops, tried.laid, { ...layout.blank, thickness: group.thickness }, machine, layout.placements, tried.turned).warnings)) {
-        layout = chooseLayout(ops, forGrain, machine, way.stock, way.fixed, tile, !group.grained, quick, true);
-      }
+      const asLaid = set.map((p) => (way.turned.has(p.id) ? turnedCopy(p) : p));
+      const ask = { stock: way.stock, fixed: way.fixed, tile, free, quick, border };
+      let layout = chooseLayout(ops, asLaid, machine, ask);
+      if (!probed(way.turned, layout)) layout = chooseLayout(ops, asLaid, machine, { ...ask, probeCorner: true });
       const fits = !layout.warnings.some((w) => w.code === 'stockTooSmall');
-      const { turned, laid } = lie(layout);
-      const fit: Fit = { parts: set, laid, turned, grainAxis: way.grainAxis, ops, layout, fits };
+      const fit: Fit = { parts: set, ...lie(way.turned, layout), ...(way.grainAxis ? { grainAxis: way.grainAxis } : {}), ops, layout, fits };
       if (fits) return fit;
       first ??= fit;
       if (tooMuch) break;
@@ -141,71 +175,158 @@ export function planBlanks(
     return force ? first : null;
   };
 
-  /** All on one blank if they fit; otherwise biggest first, each onto the first blank with room. */
-  const nest = (group: Group): Fit[] => {
-    const whole = fitOn(group, group.parts);
-    if (whole) return [whole];
-    const bins: Fit[] = [];
-    const bySize = [...group.parts].sort((a, b) => area(b) - area(a) || order.get(a.id)! - order.get(b.id)!);
-    for (const part of bySize) {
-      let placed = false;
-      for (let i = 0; i < bins.length && !placed; i++) {
-        if (!bins[i]!.fits) continue;
-        const grown = fitOn(group, [...bins[i]!.parts, part], false, true);
-        if (grown) {
-          bins[i] = grown;
-          placed = true;
+  /**
+   * All on the first piece if they fit; otherwise the pieces are filled one after another, each with the biggest
+   * parts left that fit it. `pieces` are the user's choices for this material, in order. `countOnly`: quick
+   * layouts all through, for asking how many pieces a set of choices takes.
+   */
+  const nest = (group: Group, pieces: (PieceChoice | undefined)[], countOnly = false): { bins: Bin[]; unused: number[] } => {
+    const pieceAt = (index: number): PieceChoice => pieces[index] ?? {};
+    const whole = fitOn(group, group.parts, pieceAt(0), false, countOnly);
+    if (whole) return { bins: [{ fit: whole, index: 0 }], unused: [] };
+    const left = [...group.parts].sort((a, b) => area(b) - area(a) || order.get(a.id)! - order.get(b.id)!);
+    const bins: Bin[] = [];
+    const unused: number[] = [];
+    for (let index = 0; left.length > 0; index++) {
+      const piece = pieceAt(index);
+      let fit: Fit | null = null;
+      for (const part of [...left]) {
+        const grown = fitOn(group, [...(fit?.parts ?? []), part], piece, false, true);
+        if (!grown) continue;
+        fit = grown;
+        left.splice(left.indexOf(part), 1);
+      }
+      if (!fit) {
+        // A piece of the user's own that none of what is left fits is passed over, and said.
+        if (piece.size) {
+          unused.push(index);
+          continue;
         }
+        // A part too big for the usual piece gets a blank of its own, as big as it needs: the material is bought
+        // to suit, whatever sheet is on hand. Only what the machine cannot cut is said.
+        const alone = fitOn(group, [left.shift()!], piece, true)!;
+        fit = { ...alone, layout: { ...alone.layout, warnings: alone.layout.warnings.filter((w) => !(w.code === 'stockTooSmall' && w.message.startsWith(SHEET_TOO_SMALL))) } };
       }
-      // A part too big for the sheet gets a blank of its own, as big as it needs: the material is bought to suit,
-      // whatever sheet is on hand. Only what the machine cannot cut is said.
-      if (!placed) {
-        const alone = fitOn(group, [part], true)!;
-        bins.push({ ...alone, layout: { ...alone.layout, warnings: alone.layout.warnings.filter((w) => !(w.code === 'stockTooSmall' && w.message.startsWith(SHEET_TOO_SMALL))) } });
-      }
+      bins.push({ fit, index });
     }
+    if (countOnly) return { bins, unused };
     // Each blank's parts are settled: laid out again with every order tried, for the smallest blank.
-    const settled = bins.map((bin) => (bin.fits && bin.parts.length > 1 ? (fitOn(group, bin.parts) ?? bin) : bin));
-    return settled.sort((a, b) => order.get(a.parts[0]!.id)! - order.get(b.parts[0]!.id)!);
+    const settled = bins.map((bin) => (bin.fit.fits && bin.fit.parts.length > 1 ? { ...bin, fit: fitOn(group, bin.fit.parts, pieceAt(bin.index)) ?? bin.fit } : bin));
+    // In job order, where the user chose nothing; where a piece was chosen, in the order of the pieces.
+    const chosen = pieces.some((p) => p && (p.size || p.border));
+    return { bins: chosen ? settled : settled.sort((a, b) => order.get(a.fit.parts[0]!.id)! - order.get(b.fit.parts[0]!.id)!), unused };
   };
 
-  const nested = groups.map((group) => ({ group, fits: nest(group) }));
-  const count = nested.reduce((sum, n) => sum + n.fits.length, 0);
-  // The user's own piece applies to a job that is one blank; with several, each is the smallest that works.
-  const choice = project.plan.blank;
-  const own = count === 1 && (choice.width !== undefined || choice.height !== undefined);
+  return { groups, nest };
+}
 
+/**
+ * Plans the blanks for the parts the CNC cuts out. `operations` are the job's; each
+ * blank's setups take the ones that touch its parts.
+ */
+export function planBlanks(
+  project: Project,
+  shop: Shop,
+  machine: MachineProfile,
+  operations: Operation[],
+  parts: Part[],
+  stock: Size,
+): { blanks: PlannedBlank[]; unusedPieces: { key: string; index: number; label: string }[] } {
+  const { groups, nest } = nester(project, shop, machine, operations, parts, stock);
   const blanks: PlannedBlank[] = [];
-  for (const { group, fits } of nested) {
-    fits.forEach((fit, i) => {
-      const minimum = fit.layout.blank;
-      const size = {
-        width: own ? (choice.width?.mm ?? minimum.width) : minimum.width,
-        height: own ? (choice.height?.mm ?? minimum.height) : minimum.height,
-        thickness: group.thickness,
-      };
-      let placements = own ? placeOn(fit.ops, fit.laid, size, machine) : fit.layout.placements;
-      let planned = planSetups(fit.ops, fit.laid, size, machine, placements, fit.turned);
-      if (own && !probeOnBlank(planned.warnings)) {
-        placements = placeOn(fit.ops, fit.laid, size, machine, true);
-        planned = planSetups(fit.ops, fit.laid, size, machine, placements, fit.turned);
-      }
+  const unusedPieces: { key: string; index: number; label: string }[] = [];
+  for (const group of groups) {
+    const { bins, unused } = nest(group, project.plan.pieces?.[group.key] ?? []);
+    for (const index of unused) unusedPieces.push({ key: group.key, index, label: group.label });
+    bins.forEach(({ fit, index: pieceIndex }, i) => {
+      const own = fit.used !== undefined;
+      const size = { ...fit.layout.blank, thickness: group.thickness };
+      const planned = planSetups(fit.ops, fit.laid, size, machine, fit.layout.placements, fit.turned);
       const index = blanks.length + 1;
       blanks.push({
         id: `blank-${index}`,
         index,
-        label: fits.length > 1 ? `${group.label}, ${i + 1} of ${fits.length}` : group.label,
+        label: bins.length > 1 ? `${group.label}, ${i + 1} of ${bins.length}` : group.label,
         materialId: group.materialId,
         size,
-        minimum,
+        minimum: own ? { width: size.width, height: fit.used! } : fit.layout.blank,
         edgeMargin: fit.layout.edgeMargin,
+        piece: { key: group.key, index: pieceIndex, own },
         ...(fit.grainAxis ? { grainAxis: fit.grainAxis } : {}),
         partIds: fit.parts.map((p) => p.id),
         setups: planned.setups,
-        // The stock warnings are about the smallest blank, so they don't apply to an entered piece.
-        warnings: [...(own ? [] : fit.layout.warnings), ...planned.warnings],
+        warnings: [...fit.layout.warnings, ...planned.warnings],
       });
     });
   }
-  return blanks;
+  return { blanks, unusedPieces };
+}
+
+/** What a smaller border would save: these pieces of a material with it, and the parts are on fewer, or on none bigger than the usual piece. */
+export interface BorderOffer {
+  key: string;
+  label: string;
+  /** The border to give them, mm: the widest that saves it. */
+  border: Mm;
+  /** Which of the material's pieces get it (`PlanChoices.pieces[key]`): those with no border of their own. */
+  indices: number[];
+  /** How many pieces the parts take now, and with it. */
+  from: number;
+  to: number;
+  /** How many of them are bigger than the usual piece now, and with it. */
+  biggerFrom: number;
+  biggerTo: number;
+}
+
+/** In half millimetres, as a border is offered. */
+const BORDER_STEP: Mm = 0.5;
+
+/**
+ * Whether a border smaller than the machine's (edge clamps in place of screws) would put a material's parts on
+ * fewer pieces, or keep a part within the usual piece that is too wide for it with the border: the widest border
+ * that does, in half millimetres down to the least the cut needs. Pieces the user gave a border or a size of
+ * their own keep it. Only asked on Plan: it packs each such material a few times over.
+ */
+export function borderOffers(project: Project, shop: Shop, machine: MachineProfile, operations: Operation[], parts: Part[], stock: Size, blanks: PlannedBlank[]): BorderOffer[] {
+  const usual = borderOf(machine);
+  const steps = Math.floor((usual - LEAST_BORDER) / BORDER_STEP + 1e-6);
+  if (steps < 1) return [];
+  const { groups, nest } = nester(project, shop, machine, operations, parts, stock);
+  const within = (b: Size) => (b.width <= stock.width + 1e-6 && b.height <= stock.height + 1e-6) || (b.width <= stock.height + 1e-6 && b.height <= stock.width + 1e-6);
+  const offers: BorderOffer[] = [];
+  for (const group of groups) {
+    const mine = blanks.filter((b) => b.piece.key === group.key);
+    const from = mine.length;
+    const biggerFrom = mine.filter((b) => !b.piece.own && !within(b.size)).length;
+    if (from < 2 && biggerFrom === 0) continue;
+    const chosen = project.plan.pieces?.[group.key] ?? [];
+    const open = Array.from({ length: from }, (_, i) => i).filter((i) => !chosen[i]?.border && !chosen[i]?.size);
+    if (!open.length) continue;
+    /** With the border `step` half millimetres under the usual one: how many pieces, and how many of them too big. */
+    const trial = (step: number) => {
+      const border = { mm: usual - step * BORDER_STEP, unit: 'mm' as const };
+      const pieces = Array.from({ length: Math.max(from, chosen.length) }, (_, i): PieceChoice => ({ ...chosen[i], ...(open.includes(i) ? { border } : {}) }));
+      const bins = nest(group, pieces, true).bins;
+      return { to: bins.length, biggerTo: bins.filter((b) => b.fit.used === undefined && !within(b.fit.layout.blank)).length };
+    };
+    const better = (t: { to: number; biggerTo: number }) => t.to < from || (t.to === from && t.biggerTo < biggerFrom);
+    // Between a step that saves nothing (lo: the usual border) and one that does (hi).
+    let hi = steps;
+    let best = trial(hi);
+    if (!better(best)) continue;
+    let lo = 0;
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      const t = trial(mid);
+      if (better(t)) [hi, best] = [mid, t];
+      else lo = mid;
+    }
+    offers.push({ key: group.key, label: group.label, border: usual - hi * BORDER_STEP, indices: open.filter((i) => i < best.to), from, biggerFrom, ...best });
+  }
+  return offers;
+}
+
+/** Takes an offer: the pieces it names get its border. */
+export function takeBorderOffer(plan: PlanChoices, offer: BorderOffer): void {
+  for (const index of offer.indices) setPiece(plan, offer.key, index, (piece) => (piece.border = { mm: offer.border, unit: 'mm' }));
 }
