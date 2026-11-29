@@ -1,19 +1,22 @@
 import type { MachineProfile, Operation, Part, PartPlan, PlanWarning, Project, ResolvedPlan, Shop } from '@/model';
 import { hungProject } from '@/design';
-import { type BorderOffer, borderOffers as offersFor, planBlanks } from './blanks';
+import { type BorderOffer, type LeftoverOffer, borderOffers as offersFor, leftoverOffers as leftoversFor, planBlanks } from './blanks';
+import { pieceChoice } from './pieces';
+import { sheetBreakdown } from './sheets';
 import { resolveOperations } from './operations';
 import { hasTabJoint, needsTiling, planParts, planPocketHoles } from './parts';
 import { DEFAULT_EDGE_MARGIN, DEFAULT_SHEET_TRIM, needsFlip } from './setups';
 import { activeMachine, cutDiameter, findTool } from './tools';
 
 export { installKit } from './operations';
-export { type BorderOffer, operationsFor, pieceKey, planBlanks, takeBorderOffer } from './blanks';
+export { type BorderOffer, type LeftoverOffer, operationsFor, pieceKey, planBlanks, takeBorderOffer, takeLeftoverOffer } from './blanks';
 export { DEFAULT_EDGE_MARGIN, DEFAULT_SHEET_TRIM, LEAST_BORDER, TILE_OVERLAP, TILE_PIN_FROM_FRONT, TILE_REACH_MARGIN, TILE_SIDE_MARGIN, borderOf, chooseLayout, isTiled, needsFlip, workFace } from './setups';
 export { setupFaces } from './faces';
 export * from './parts';
 export * from './tools';
 export * from './limits';
 export * from './pieces';
+export * from './sheets';
 export * from './held';
 
 /** What the blanks are planned from: the parts the CNC cuts out, their operations, and the usual piece of stock. */
@@ -67,6 +70,15 @@ export function borderOffers(project: Project, shop: Shop, parts: Part[], others
 }
 
 /**
+ * The leftovers a blank's parts would fit on (`LeftoverOffer`): a strip left of the bought sheets. For Plan to
+ * offer; not part of the plan itself.
+ */
+export function leftoverOffers(project: Project, shop: Shop, parts: Part[], others: Part[], plan: Pick<ResolvedPlan, 'blanks'>): LeftoverOffer[] {
+  const { machine, stock, onCnc, resolved } = cncWork(project, shop, parts, others);
+  return leftoversFor(project, shop, machine, resolved, onCnc, stock, plan.blanks, machine.nesting.sheetTrim ?? DEFAULT_SHEET_TRIM);
+}
+
+/**
  * Operations with methods and bits, the blanks, and each blank's setups and flip.
  * Machine time is 0 here; the job builder fills it in from the toolpaths.
  *
@@ -76,7 +88,11 @@ export function borderOffers(project: Project, shop: Shop, parts: Part[], others
  */
 export function resolvePlan(project: Project, shop: Shop, parts: Part[], others: Part[] = []): ResolvedPlan {
   const { machine, all, stock, partPlans, onCnc, resolved } = cncWork(project, shop, parts, others);
-  const { blanks, unusedPieces, held } = planBlanks(project, shop, machine, resolved, onCnc, stock);
+  const planned = planBlanks(project, shop, machine, resolved, onCnc, stock);
+  const { unusedPieces, held } = planned;
+  // A piece of the user's own that is a leftover is not bought: it comes out of no sheet.
+  const blanks = planned.blanks.map((b) => (b.piece.own && pieceChoice(project.plan, b.piece.key, b.piece.index)?.leftover ? { ...b, piece: { ...b.piece, leftover: true } } : b));
+  const sheets = sheetBreakdown(blanks, shop.materials, machine.nesting.sheetTrim ?? DEFAULT_SHEET_TRIM, (b) => !!b.piece.leftover);
   // Pin holes are planned when the job has work on both faces; they stay only if some blank is flipped.
   // (A setup that still names the pin holes keeps them: a tiled blank that does not fit the stock is planned all the same, with its warning.)
   const named = new Set(blanks.flatMap((b) => b.setups.flatMap((s) => s.operationKeys)));
@@ -110,6 +126,7 @@ export function resolvePlan(project: Project, shop: Shop, parts: Part[], others:
     blanks,
     stock,
     unusedPieces,
+    sheets,
     ...(held ? { held } : {}),
     operations,
     parts: partPlans,

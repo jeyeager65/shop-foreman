@@ -130,7 +130,7 @@ describe('the buying list', () => {
     const shop = lowRiderJobShop();
     const lists = buildLists(buildJob(project, shop), project, shop, L);
     // MDF is sold 49" × 97".
-    expect(lists.buying).toEqual([{ material: '3/4" MDF', quantity: 1, unit: 'sheet', size: { width: len('49"').mm, height: len('97"').mm }, note: 'For the CNC: one 24" × 48" piece for each blank (blank 1), 4 to a sheet.' }]);
+    expect(lists.buying).toEqual([{ material: '3/4" MDF', quantity: 1, unit: 'sheet', size: { width: len('49"').mm, height: len('97"').mm }, note: 'For the CNC: the piece for blank 1, cut from one sheet as Plan shows.' }]);
   });
 
   it('blanks cut from full sheets: a sheet each', () => {
@@ -138,15 +138,17 @@ describe('the buying list', () => {
     project.plan.blank.stock = { width: len('49"'), height: len('97"') };
     const shop = lowRiderJobShop();
     const [row] = buildLists(buildJob(project, shop), project, shop, L).buying;
-    expect(row).toMatchObject({ quantity: 1, unit: 'sheet', note: 'For the CNC: one sheet for each blank (blank 1).' });
+    // The small machine does not take a full sheet whole: the blank is cut from it.
+    expect(row).toMatchObject({ quantity: 1, unit: 'sheet', note: 'For the CNC: the piece for blank 1, cut from one sheet as Plan shows.' });
   });
 
-  it('stock on hand bigger than the sheet the material comes in: pieces of it', () => {
+  it('a usual piece bigger than the sheet the material comes in: the blank cut from it still comes out of a sheet', () => {
     const project = createVanityProject();
     project.plan.blank.stock = { width: len('50"'), height: len('98"') };
     const shop = lowRiderJobShop();
     const [row] = buildLists(buildJob(project, shop), project, shop, L).buying;
-    expect(row).toMatchObject({ quantity: 1, unit: 'piece', size: { width: len('50"').mm, height: len('98"').mm } });
+    // The small machine does not take a 50" x 98" piece whole: the blank is cut to size, and that fits a 49" x 97" sheet.
+    expect(row).toMatchObject({ quantity: 1, unit: 'sheet', size: { width: len('49"').mm, height: len('97"').mm } });
   });
 
   it('a face frame cabinet: sheets for the blanks, board feet for the frame', () => {

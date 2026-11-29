@@ -13,10 +13,11 @@ import BlankCutMark from '@/components/BlankCutMark.vue';
 import LengthField from '@/components/LengthField.vue';
 import PanelTitle from '@/components/PanelTitle.vue';
 import PieceFields from '@/components/PieceFields.vue';
-import { jobBorderOffers, repackJob } from '@/job/buildJob';
+import SheetDiagrams from '@/components/SheetDiagrams.vue';
+import { jobBorderOffers, jobLeftoverOffers, repackJob } from '@/job/buildJob';
 import type { Length, PlannedBlank, Setup } from '@/model';
 import { partTitle } from '@/design/tags';
-import { type BorderOffer, removePiece, setupFaces, takeBorderOffer } from '@/plan';
+import { type BorderOffer, type LeftoverOffer, removePiece, setupFaces, takeBorderOffer, takeLeftoverOffer } from '@/plan';
 import { useAppStore } from '@/stores/app';
 
 const props = defineProps<{ editable?: boolean }>();
@@ -71,7 +72,7 @@ const mm = computed(() => store.cncLength);
 const pieceWords = (b: PlannedBlank) => {
   const usual = machine.value ? (machine.value.nesting.edgeMargin ?? b.edgeMargin) : b.edgeMargin;
   return [
-    b.piece.own ? 'your piece' : '',
+    b.piece.leftover ? 'a leftover' : b.piece.own ? 'your piece' : '',
     Math.abs(b.edgeMargin - usual) > 1e-6 ? `${mm.value(b.edgeMargin)} border` : '',
     b.whole ? `the parts take its front ${inches.value(b.minimum.height)}` : '',
   ].filter(Boolean).join(', ');
@@ -97,6 +98,24 @@ const offerWords = (offer: BorderOffer) => {
 };
 function take(offer: BorderOffer) {
   if (store.project) takeBorderOffer(store.project.plan, offer);
+}
+/** The leftovers a blank could be cut from, in place of a piece of its own. */
+const leftovers = computed<LeftoverOffer[]>(() => {
+  const job = store.job.job;
+  const project = store.project;
+  if (!props.editable || !job || !project) return [];
+  try {
+    return jobLeftoverOffers(project, store.jobShop, job);
+  } catch {
+    return [];
+  }
+});
+const leftoverWords = (offer: LeftoverOffer) => {
+  const size = `${inches.value(offer.size.width)} × ${inches.value(offer.size.height)}`;
+  return `Blank ${offer.blankIndex}, ${offer.label}: its parts fit on a strip left of the sheet the other pieces are cut from (${size}). Its own piece is then not needed.`;
+};
+function takeLeftover(offer: LeftoverOffer) {
+  if (store.project) takeLeftoverOffer(store.project.plan, offer);
 }
 /** The layout is kept once a blank is marked cut: what is not cut is repacked only when the user says. */
 const held = computed(() => plan.value?.held);
@@ -242,10 +261,15 @@ function setGrain(grain: 'long' | 'short') {
       <span>{{ offerWords(offer) }} The machine's border is for screws; edge clamps need less.</span>
       <v-btn variant="outlined" size="small" class="ml-2" data-test="take-border-offer" @click="take(offer)">Use {{ mm(offer.border) }}</v-btn>
     </div>
+    <div v-for="offer in leftovers" :key="offer.blankId" class="offer text-body-2 mt-3" data-test="leftover-offer">
+      <span>{{ leftoverWords(offer) }}</span>
+      <v-btn variant="outlined" size="small" class="ml-2" data-test="take-leftover-offer" @click="takeLeftover(offer)">Use it</v-btn>
+    </div>
     <div v-for="u in unused" :key="`${u.key}/${u.index}`" class="text-body-2 text-warning mt-3" data-test="unused-piece">
       {{ unusedWords(u) }}
       <v-btn v-if="editable" variant="text" size="small" @click="dropPiece(u)">Take it away</v-btn>
     </div>
+    <SheetDiagrams :sheets="plan.sheets" />
     <template v-if="editable && choice">
       <div class="text-body-2 mt-4 mb-2">
         The usual piece I put on the machine{{ ownStock ? ' (as measured)' : ' (nominal sheet from the machine profile; planned a saw cut shorter)' }}

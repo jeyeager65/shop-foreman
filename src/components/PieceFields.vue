@@ -42,6 +42,11 @@ function setSize(key: 'width' | 'height', value: Length | null) {
 /** The axis the piece's grain runs along: as chosen, or its longer side's. */
 const grain = computed(() => choice.value?.grain ?? (choice.value?.size && choice.value.size.width.mm > choice.value.size.height.mm ? 'x' : 'y'));
 const setGrain = (axis: 'x' | 'y') => change((piece) => (piece.grain = axis));
+const setLeftover = (on: boolean) =>
+  change((piece) => {
+    if (on) piece.leftover = true;
+    else delete piece.leftover;
+  });
 /** The machine's border is not stored; one smaller than the cut needs is brought up to it. */
 function setBorder(value: Length | null) {
   change((piece) => {
@@ -71,6 +76,16 @@ const left = computed(() => Math.max(0, props.blank.size.height - props.blank.mi
         </v-btn-toggle>
       </v-col>
     </v-row>
+    <v-checkbox
+      v-if="own"
+      :model-value="!!choice?.leftover"
+      label="A leftover I already have: not bought"
+      density="compact"
+      hide-details
+      class="mb-1"
+      data-test="piece-leftover"
+      @update:model-value="setLeftover(!!$event)"
+    />
     <div v-if="blank.whole" class="text-body-2 text-medium-emphasis mb-3" data-test="piece-left">
       The whole piece goes on the machine, its front-left corner the job's zero. The parts take its front {{ inches(blank.minimum.height) }}<template v-if="left > 1">;
         {{ inches(blank.size.width) }} × {{ inches(left) }} is left behind them</template>.

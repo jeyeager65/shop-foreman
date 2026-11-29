@@ -76,6 +76,12 @@ Ask before making product decisions.
   `short`, a piece cut across a sheet), or a piece of the user's own with the way its grain runs
   (`PlanChoices.pieces`, by batch and material, `pieceKey`; edited on Plan, `PieceFields.vue`, through `setPiece`).
   Only a usual piece the machine does not take whole, or a part too big for it, gives a blank cut to size.
+- Out of the bought sheets (`src/plan/sheets.ts`, `ResolvedPlan.sheets`, derived): each blank's piece is fitted with
+  the others of its material onto as many sheets as they need, a saw cut between two, its grain along the sheet's
+  length; Plan draws each sheet (`SheetDiagrams.vue`) and the buying list counts sheets from it. A blank that fits
+  no sheet is bought as a piece. A piece of the user's own marked a leftover (`PieceChoice.leftover`) is not
+  bought; where a blank's parts fit a strip the sheets have left and a sheet is saved, Plan offers it
+  (`leftoverOffers`).
   A material's pieces are filled one after another. **The border at a piece's edges is never squeezed**
   (`nesting.edgeMargin`, or the piece's own): where a smaller one would save a piece, or keep a part within the
   usual piece, Plan offers it (`borderOffers`) and the user takes it. A part with grain lies with the piece's

@@ -1101,7 +1101,7 @@ export function buildLists(job: Job, project: Project, shop: Shop, length: (mm: 
 
   const slideJigs = [...jigHeights].sort((a, b) => a - b).map((height) => ({ height, quantity: 2 }));
   for (const jig of slideJigs) hardware.push({ group: 'Under the sink', item: `Slide jigs, ${length(jig.height)} high`, quantity: jig.quantity, note: "Printed stands: a build-out strip rests on two of them, level at its height, while it is screwed to the cabinet's side (3MF)." });
-  return { buying: [...buyingList(job, project, shop, all, planOf, materialName, length), ...topsToBuy(project, shop, length), ...sinksToBuy(project, length)], parts, cutList, hardware, kreg, byHand, ...(shims ? { shims } : {}), ...(slideJigs.length ? { slideJigs } : {}) };
+  return { buying: [...buyingList(job, shop, all, planOf, materialName, length), ...topsToBuy(project, shop, length), ...sinksToBuy(project, length)], parts, cutList, hardware, kreg, byHand, ...(shims ? { shims } : {}), ...(slideJigs.length ? { slideJigs } : {}) };
 }
 
 /**
@@ -1149,10 +1149,8 @@ function sinksToBuy(project: Project, length: (mm: Mm) => string): BuyRow[] {
  * sheet material take sheets by their area with a share for waste (tune me); solid wood
  * is bought by the board foot, on its nominal thickness, with a share for waste (tune me).
  */
-function buyingList(job: Job, project: Project, shop: Shop, all: Part[], planOf: (part: Part) => PartPlan | undefined, materialName: (id: string) => string, length: (mm: Mm) => string): BuyRow[] {
+function buyingList(job: Job, shop: Shop, all: Part[], planOf: (part: Part) => PartPlan | undefined, materialName: (id: string) => string, length: (mm: Mm) => string): BuyRow[] {
   const rows: BuyRow[] = [];
-  const machine = shop.machines.find((m) => m.id === shop.activeMachineId);
-  const own = project.plan.blank.stock;
   const materialOf = (id: string) => shop.materials.find((m) => m.id === id);
   // A material sold in sheets says so; one that says nothing (solid wood) is bought as boards.
   const sheetOf = (id: string) => {
@@ -1165,64 +1163,42 @@ function buyingList(job: Job, project: Project, shop: Shop, all: Part[], planOf:
     const name = materialName(id);
     const parts = all.filter((p) => p.materialId === id);
     const everyBlank = job.plan.blanks.filter((b) => b.materialId === id);
-    // A blank bigger than the sheet the parts are laid out on (a part too big for it gets one as big as it needs)
-    // is bought at its own size, not as one more piece of the usual size.
-    const usual = own ?? (machine ? { width: machine.defaultSheet.x, height: machine.defaultSheet.y } : undefined);
-    const within = (b: { width: number; height: number }, s: { width: number; height: number }) => (b.width <= s.width + 1e-6 && b.height <= s.height + 1e-6) || (b.width <= s.height + 1e-6 && b.height <= s.width + 1e-6);
-    const blanks = everyBlank.filter((b) => !usual || within(b.size, { width: usual.width.mm, height: usual.height.mm }));
-    const bigger = everyBlank.filter((b) => !blanks.includes(b));
     const sawn =parts.filter((p) => planOf(p)?.cutOut !== 'cnc' && !isBoard(p));
     const boards = parts.filter((p) => planOf(p)?.cutOut !== 'cnc' && isBoard(p));
     const sheet = sheetOf(id);
-    if (blanks.length) {
-      // Each blank is cut from one piece of stock: the plan's stock on hand, or the
-      // machine profile's sheet. Pieces that size come out of a bought sheet so many at a time.
-      const stock = own ?? (machine ? { width: machine.defaultSheet.x, height: machine.defaultSheet.y } : undefined);
-      const piece = stock ? { width: stock.width.mm, height: stock.height.mm } : undefined;
-      const numbers = `blank${blanks.length === 1 ? '' : 's'} ${blanks.map((b) => b.index).join(', ')}`;
-      const fit = (a: number, b: number) => Math.floor(a / b + 1e-6);
-      const perSheet = sheet && piece ? Math.max(fit(sheet.width, piece.width) * fit(sheet.height, piece.height), fit(sheet.width, piece.height) * fit(sheet.height, piece.width)) : 0;
-      const same = !!sheet && !!piece && perSheet === 1 && Math.abs(sheet.width * sheet.height - piece.width * piece.height) < 1;
-      if (sheet && perSheet > 0) {
-        rows.push({
-          material: name,
-          quantity: Math.ceil(blanks.length / perSheet),
-          unit: 'sheet',
-          size: sheet,
-          note: same
-            ? `For the CNC: one sheet for each blank (${numbers}).`
-            : `For the CNC: one ${length(piece!.width)} × ${length(piece!.height)} piece for each blank (${numbers}), ${perSheet} to a sheet.`,
-        });
-      } else {
-        rows.push({
-          material: name,
-          quantity: blanks.length,
-          unit: 'piece',
-          ...(piece ? { size: piece } : {}),
-          note: `For the CNC: one piece${piece ? ' of this size' : ''} for each blank (${numbers})${sheet ? '' : ', glued up if need be'}.`,
-        });
-      }
-    }
-    // The bigger ones, a line for each size: a whole sheet where one holds it, else a piece that size.
-    const sizes = new Map<string, typeof bigger>();
-    for (const b of bigger) {
-      const key = `${Math.round(b.size.width)}x${Math.round(b.size.height)}`;
-      sizes.set(key, [...(sizes.get(key) ?? []), b]);
-    }
-    for (const group of sizes.values()) {
-      const size = { width: group[0]!.size.width, height: group[0]!.size.height };
-      const numbers = `blank${group.length === 1 ? '' : 's'} ${group.map((b) => b.index).join(', ')}`;
-      const whole = !!sheet && within(size, sheet);
-      const fit = (a: number, b: number) => Math.floor(a / b + 1e-6);
-      const aSheet = whole ? Math.max(fit(sheet!.width, size.width) * fit(sheet!.height, size.height), fit(sheet!.width, size.height) * fit(sheet!.height, size.width)) : 1;
+    // The blanks' pieces come out of bought sheets as the plan fits them (`sheetBreakdown`); a leftover is not bought.
+    const cut = job.plan.sheets.find((c) => c.materialId === id);
+    const numbers = (list: { index: number }[]) => `blank${list.length === 1 ? '' : 's'} ${list.map((b) => b.index).join(', ')}`;
+    const spare = everyBlank.filter((b) => b.piece.leftover);
+    const spareNote = spare.length ? ` ${numbers(spare)[0]!.toUpperCase()}${numbers(spare).slice(1)} ${spare.length === 1 ? 'is a leftover' : 'are leftovers'}: not bought.` : '';
+    if (cut?.sheets.length && sheet) {
+      const pieces = cut.sheets.flatMap((c) => c.pieces);
+      const count = cut.sheets.length;
       rows.push({
         material: name,
-        quantity: Math.ceil(group.length / aSheet),
-        unit: whole ? 'sheet' : 'piece',
-        size: whole ? sheet! : size,
-        note: whole
-          ? `For the CNC: one ${length(size.width)} × ${length(size.height)} piece for each blank (${numbers}), bigger than the usual piece, ${aSheet} to a sheet.`
-          : `For the CNC: one piece of this size for each blank (${numbers}), bigger than the usual piece${sheet ? '' : ', glued up if need be'}.`,
+        quantity: count,
+        unit: 'sheet',
+        size: sheet,
+        note:
+          // A piece that is all but a whole sheet is the sheet.
+          (pieces.length === count && pieces.every((p) => p.size.width * p.size.height > 0.9 * sheet.width * sheet.height)
+            ? `For the CNC: one sheet for each blank (${numbers(pieces)}).`
+            : `For the CNC: the piece${pieces.length === 1 ? '' : 's'} for ${numbers(pieces)}, cut from ${count === 1 ? 'one sheet' : `${count} sheets`} as Plan shows.`) + spareNote,
+      });
+    }
+    // What comes out of no sheet, a line for each size: a piece that size.
+    const sizes = new Map<string, typeof everyBlank>();
+    for (const blank of everyBlank.filter((x) => cut?.loose.includes(x.id))) {
+      const key = `${Math.round(blank.size.width)}x${Math.round(blank.size.height)}`;
+      sizes.set(key, [...(sizes.get(key) ?? []), blank]);
+    }
+    for (const group of sizes.values()) {
+      rows.push({
+        material: name,
+        quantity: group.length,
+        unit: 'piece',
+        size: { width: group[0]!.size.width, height: group[0]!.size.height },
+        note: `For the CNC: one piece of this size for each blank (${numbers(group)})${sheet ? ', bigger than a sheet' : ', glued up if need be'}.`,
       });
     }
     if (sawn.length && sheet) {

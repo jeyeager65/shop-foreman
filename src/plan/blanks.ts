@@ -15,6 +15,7 @@ import { nominalText } from '@/units';
 import { heldBlanks, heldSize } from './held';
 import { needsTiling } from './parts';
 import { setPiece } from './pieces';
+import { sheetBreakdown } from './sheets';
 import { type BlankLayout, type LayoutAsk, LEAST_BORDER, borderOf, chooseLayout, layoutOn, needsFlip, planSetups, probeOnBlank } from './setups';
 
 /** How the layout says its parts do not fit the sheet (`chooseLayout`): never passed on for a part on a blank of its own. */
@@ -276,7 +277,7 @@ function nester(project: Project, shop: Shop, machine: MachineProfile, operation
     return { bins: chosen ? settled : settled.sort((a, b) => order.get(a.fit.parts[0]!.id)! - order.get(b.fit.parts[0]!.id)!), unused };
   };
 
-  return { groups, nest, inOrder, cutting };
+  return { groups, nest, inOrder, cutting, fitOn };
 }
 
 /** What `planBlanks` gives: the blanks, the user's own pieces left unused, and how the held layout stands. */
@@ -443,4 +444,84 @@ export function borderOffers(project: Project, shop: Shop, machine: MachineProfi
 /** Takes an offer: the pieces it names get its border. */
 export function takeBorderOffer(plan: PlanChoices, offer: BorderOffer): void {
   for (const index of offer.indices) setPiece(plan, offer.key, index, (piece) => (piece.border = { mm: offer.border, unit: 'mm' }));
+}
+
+/** A leftover that would take a blank's parts: that blank can be cut from it, and its own piece not bought. */
+export interface LeftoverOffer {
+  /** The blank whose parts fit the leftover, and where its piece is stored. */
+  blankId: string;
+  blankIndex: number;
+  key: string;
+  index: number;
+  /** The leftover as it would lie on the machine, and the axis its grain runs along where the material has one. */
+  size: Size;
+  grain?: 'x' | 'y';
+  /** The bought sheet it is a strip of, by its number among the material's sheets once this blank's own piece is not cut from them. */
+  sheet: number;
+  label: string;
+}
+
+/**
+ * For each blank that is the usual piece: whether its parts would all go on a strip left of the bought sheets
+ * once the other blanks' pieces are cut from them, and a sheet (or a piece bought on its own) is saved by it.
+ * (What is behind another blank's parts is not looked at: the parts are already put there where they fit.) The
+ * smallest strip that takes them is offered; one offer a blank at most. None while a layout is held. Only asked
+ * on Plan.
+ */
+export function leftoverOffers(
+  project: Project,
+  shop: Shop,
+  machine: MachineProfile,
+  operations: Operation[],
+  parts: Part[],
+  stock: Size,
+  blanks: PlannedBlank[],
+  kerf: Mm,
+): LeftoverOffer[] {
+  if (heldBlanks(project.plan).length) return [];
+  const { groups, fitOn } = nester(project, shop, machine, operations, parts, stock);
+  const byId = new Map(parts.map((p) => [p.id, p]));
+  const area = { width: machine.cuttingArea.x.mm, height: machine.cuttingArea.y.mm };
+  const offers: LeftoverOffer[] = [];
+  for (const group of groups) {
+    const mine = blanks.filter((b) => b.piece.key === group.key);
+    // With one blank there is no other piece for a strip to be left beside.
+    if (mine.length < 2) continue;
+    const now = sheetBreakdown(mine, shop.materials, kerf, (x) => !!x.piece.leftover)[0];
+    for (const b of mine) {
+      if (b.piece.own || b.held) continue;
+      const list = b.partIds.map((id) => byId.get(id)!).filter(Boolean);
+      const border = project.plan.pieces?.[group.key]?.[b.piece.index]?.border;
+      // The sheets as they are cut without this blank's own piece.
+      const without = sheetBreakdown(mine, shop.materials, kerf, (x) => !!x.piece.leftover || x.id === b.id)[0];
+      // Worth it only where a sheet fewer is bought, or this blank's piece is one bought on its own.
+      if (!now || !without || !(without.sheets.length < now.sheets.length || now.loose.includes(b.id))) continue;
+      const strips = (without?.sheets ?? []).flatMap((sheet, n) =>
+        sheet.left.flatMap((strip) => {
+          // Laid on the machine the way it takes it: a sheet's grain runs along its length.
+          const upright = strip.size.width <= area.width + 1e-6 && strip.size.height <= area.height + 1e-6;
+          const size = upright ? strip.size : { width: strip.size.height, height: strip.size.width };
+          if (size.width > area.width + 1e-6 || size.height > area.height + 1e-6) return [];
+          return [{ size, ...(group.grained ? { grain: upright ? ('y' as const) : ('x' as const) } : {}), sheet: n + 1 }];
+        }),
+      );
+      strips.sort((x, y) => x.size.width * x.size.height - y.size.width * y.size.height);
+      const found = strips.find((strip) => {
+        const piece: PieceChoice = { size: { width: { mm: strip.size.width, unit: 'in' }, height: { mm: strip.size.height, unit: 'in' } }, ...(strip.grain ? { grain: strip.grain } : {}), ...(border ? { border } : {}) };
+        return !!fitOn(group, list, piece, false, true);
+      });
+      if (found) offers.push({ blankId: b.id, blankIndex: b.index, key: group.key, index: b.piece.index, label: b.label, ...found });
+    }
+  }
+  return offers;
+}
+
+/** Takes a leftover: the blank is a piece of the user's own of its size, marked as not bought. */
+export function takeLeftoverOffer(plan: PlanChoices, offer: LeftoverOffer): void {
+  setPiece(plan, offer.key, offer.index, (piece) => {
+    piece.size = { width: { mm: offer.size.width, unit: 'in' }, height: { mm: offer.size.height, unit: 'in' } };
+    if (offer.grain) piece.grain = offer.grain;
+    else delete piece.grain;
+    piece.leftover = true;
+  });
 }

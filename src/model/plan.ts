@@ -140,6 +140,24 @@ export interface PieceChoice {
   grain?: 'x' | 'y';
   /** The border kept clear of parts at its edges, where it is not the machine's (edge clamps need less than screws). */
   border?: Length;
+  /** A piece of the user's own that is a leftover (of another piece, of a sheet, of an earlier job): it is not bought. */
+  leftover?: boolean;
+}
+
+/** Derived: how the pieces of one material come out of the sheets it is bought in. */
+export interface SheetPlan {
+  materialId: Id;
+  /** e.g. `3/4" Plywood`. */
+  label: string;
+  /** The sheet it is sold in, its grain along its length (`height`). Left out: not sold in sheets. */
+  sheet?: { width: Mm; height: Mm };
+  /** Each bought sheet: the pieces cut from it (a blank each), where each lies on it, and the strips left that are worth keeping. */
+  sheets: {
+    pieces: { blankId: string; index: number; at: Point; size: { width: Mm; height: Mm } }[];
+    left: { at: Point; size: { width: Mm; height: Mm } }[];
+  }[];
+  /** The blanks (by id) that come out of no sheet: bigger than one, or of a material not sold in sheets. Bought as pieces of their own size. */
+  loose: string[];
 }
 
 /** What does a step on a part after, or besides, its cut-out. */
@@ -324,8 +342,8 @@ export interface PlannedBlank {
   whole?: boolean;
   /** The border kept clear of parts at the blank's edges. Where each part lies is in its setups. */
   edgeMargin: Mm;
-  /** Where the user's choice for it is stored (`PlanChoices.pieces[key][index]`), and whether it is a piece of the user's own. */
-  piece: { key: string; index: number; own: boolean };
+  /** Where the user's choice for it is stored (`PlanChoices.pieces[key][index]`), whether it is a piece of the user's own, and whether that is a leftover (not bought). */
+  piece: { key: string; index: number; own: boolean; leftover?: boolean };
   /** Set when its layout is kept (`PlanChoices.held`): `cut` is when it was marked cut, left out while it is only held. */
   held?: { cut?: string };
   /**
@@ -350,6 +368,8 @@ export interface ResolvedPlan {
   stock: { width: Mm; height: Mm };
   /** The user's own pieces that no part left fitted, and so are not used: by where they are stored. */
   unusedPieces: { key: string; index: number; label: string }[];
+  /** How the blanks' pieces come out of the bought sheets, a material at a time. */
+  sheets: SheetPlan[];
   /**
    * Set when the layout is held (some blank is marked cut): how many blanks are cut, how many are held as they
    * were, and what has changed since that the held layout does not show, each in words.

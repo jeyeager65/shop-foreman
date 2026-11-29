@@ -14,8 +14,11 @@ export function setPiece(plan: PlanChoices, key: string, index: number, change: 
   while (list.length <= index) list.push({});
   const piece = list[index]!;
   change(piece);
-  // The grain is said of a piece of the user's own only.
-  if (!piece.size) delete piece.grain;
+  // The grain, and being a leftover, are said of a piece of the user's own only.
+  if (!piece.size) {
+    delete piece.grain;
+    delete piece.leftover;
+  }
   while (list.length && Object.keys(list.at(-1)!).length === 0) list.pop();
   if (!list.length) delete pieces[key];
   if (!Object.keys(pieces).length) delete plan.pieces;
