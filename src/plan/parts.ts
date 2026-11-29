@@ -301,7 +301,10 @@ export function planPart(part: Part, choices: Pick<PlanChoices, 'parts' | 'pocke
   const cncOnly = !board && !oversize && !tiled && cncWork(part, 'kregJig').length > 0;
 
   const options: CutMethod[] = [];
-  if (!board && !oversize) options.push('cnc');
+  // A build-out strip is a board by rule, ripped on a saw, but it is a plain strip that is often cut from the
+  // sheet the case comes from: the CNC is offered for it, never suggested, where the machine takes it.
+  const stripOnCnc = part.role === 'buildOut' && !tooBigToCut(part, area);
+  if ((!board || stripOnCnc) && !oversize) options.push('cnc');
   // An egg-crate rib's slots are cut with its outline: only the CNC (a sawn table's ribs are plain).
   // And so are a joint's tabs.
   const slotted = (part.role === 'rib' && isNotched(part)) || !!part.tabbed;
@@ -327,6 +330,7 @@ export function planPart(part: Part, choices: Pick<PlanChoices, 'parts' | 'pocke
       : shop.saws.miterSaw.owned
         ? `Solid wood: ripped to width on the ${sawName} and cut to length on the miter saw.`
         : `Solid wood: ripped to width and cut to length on the ${sawName}.`;
+    if (saw && stripOnCnc) reason += ' Or cut it out on the CNC, with the parts of its material.';
   } else if (tiled && (isNotched(part) || work.length > 0 || !saw)) {
     reason = saw
       ? `Longer than the machine's cutting area: cut on the CNC in two set-ups, the sheet slid along on pins between them. Or cut it on the ${sawName} and make its joints and holes by hand.`

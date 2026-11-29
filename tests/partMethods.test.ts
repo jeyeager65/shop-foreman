@@ -64,12 +64,16 @@ describe('a cut-out method per part: the face frame reference cabinet', () => {
   });
 
   it('rips solid wood on the table saw and cuts it to length on the miter saw, never on the CNC', () => {
-    for (const id of ['cabinet-1/frame-stile-left', 'cabinet-1/frame-rail-top', 'cabinet-1/frame-rail-mid-1', 'drawer-1/strip-left']) {
+    for (const id of ['cabinet-1/frame-stile-left', 'cabinet-1/frame-rail-top', 'cabinet-1/frame-rail-mid-1']) {
       const p = get(id);
       expect(p).toMatchObject({ cutOut: 'tableSaw', options: ['tableSaw', 'circularSaw'] });
       expect(p.reason).toBe('Solid wood: ripped to width on the table saw and cut to length on the miter saw.');
       expect(p.steps[0]).toEqual({ label: 'Cut to length', by: 'miterSaw' });
     }
+    // A build-out strip is sawn too, but the CNC is on offer for it (`tests/buildOutOnCnc.test.ts`).
+    const strip = get('drawer-1/strip-left');
+    expect(strip).toMatchObject({ cutOut: 'tableSaw', suggested: 'tableSaw', options: ['cnc', 'tableSaw', 'circularSaw'] });
+    expect(strip.steps[0]).toEqual({ label: 'Cut to length', by: 'miterSaw' });
   });
 
   it('lists the rest of the work on each part', () => {

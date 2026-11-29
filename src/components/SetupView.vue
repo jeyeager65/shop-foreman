@@ -1,6 +1,12 @@
 <script setup lang="ts">
+/**
+ * A setup's layout on its blank, seen from above with the front of the machine at the bottom: the parts, what is
+ * cut into them, the flip pins and the probe spot. It starts with the whole blank in view and can be zoomed (the
+ * wheel, the buttons, or "Fit the parts") and dragged about; a double click shows the whole blank again.
+ */
+import { mdiFitToPageOutline, mdiMagnifyMinusOutline, mdiMagnifyPlusOutline, mdiSelectionSearch } from '@mdi/js';
 import { partTitle } from '@/design/tags';
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { POCKET, arcLedge, arcSeatAt, arcShape, pocketAxis, pocketShape, slotLedge, slotShape } from '@/geometry/pocketHole';
 import type { MachineProfile, Part, PlannedBlank, Setup } from '@/model';
 
@@ -98,10 +104,102 @@ const tile = computed(() => {
   return { join: fy(join), other, pins: props.blank.setups[0]?.pinHoles ?? [] };
 });
 const cutsOutline = computed(() => props.setup.operationKeys.some((k) => k.endsWith(':cutout')));
+
+/** The whole picture: the blank and a little round it. */
+const PAD = 20;
+const full = computed(() => ({ x: -PAD, y: -PAD, width: W.value + 2 * PAD, height: H.value + 2 * PAD }));
+/** What is in view: how many times the whole picture is magnified, and the point of it at the middle. */
+const zoom = ref(1);
+const centre = ref({ x: 0, y: 0 });
+const MAX_ZOOM = 40;
+const svg = ref<SVGSVGElement | null>(null);
+const viewBox = computed(() => {
+  const w = full.value.width / zoom.value;
+  const h = full.value.height / zoom.value;
+  return `${centre.value.x - w / 2} ${centre.value.y - h / 2} ${w} ${h}`;
+});
+function showAll() {
+  zoom.value = 1;
+  centre.value = { x: full.value.x + full.value.width / 2, y: full.value.y + full.value.height / 2 };
+}
+// Another blank or setup starts with all of it in view.
+watch(() => [props.blank.id, props.setup.index, W.value, H.value], showAll, { immediate: true });
+
+/** As close as shows every part: on a big piece the parts are a small part of the picture. */
+function fitParts() {
+  const boxes = placed.value;
+  if (!boxes.length) return showAll();
+  const x0 = Math.min(...boxes.map((b) => b.x)) - PAD;
+  const y0 = Math.min(...boxes.map((b) => b.y)) - PAD;
+  const x1 = Math.max(...boxes.map((b) => b.x + b.width)) + PAD;
+  const y1 = Math.max(...boxes.map((b) => b.y + b.height)) + PAD;
+  const fit = Math.min(full.value.width / (x1 - x0), full.value.height / (y1 - y0));
+  if (fit <= 1.02) return showAll();
+  zoom.value = Math.min(MAX_ZOOM, fit);
+  centre.value = { x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
+}
+
+/** A pointer's place in the picture's own coordinates. */
+function inPicture(e: MouseEvent): { x: number; y: number } | undefined {
+  const el = svg.value;
+  const matrix = el?.getScreenCTM();
+  if (!el || !matrix) return undefined;
+  const point = new DOMPoint(e.clientX, e.clientY).matrixTransform(matrix.inverse());
+  return { x: point.x, y: point.y };
+}
+/** Zooms by a factor, keeping the point `at` (left out, the middle) where it is on the screen. */
+function zoomBy(factor: number, at?: { x: number; y: number }) {
+  const next = Math.min(MAX_ZOOM, Math.max(1, zoom.value * factor));
+  if (next === zoom.value) return;
+  if (next === 1) return showAll();
+  const about = at ?? centre.value;
+  const k = zoom.value / next;
+  centre.value = { x: about.x + (centre.value.x - about.x) * k, y: about.y + (centre.value.y - about.y) * k };
+  zoom.value = next;
+}
+function onWheel(e: WheelEvent) {
+  e.preventDefault();
+  zoomBy(e.deltaY < 0 ? 1.25 : 0.8, inPicture(e));
+}
+/** A drag: where it started in the picture, and where the middle was then. */
+let drag: { from: { x: number; y: number }; centre: { x: number; y: number }; matrix: DOMMatrix } | null = null;
+function onDown(e: PointerEvent) {
+  const matrix = svg.value?.getScreenCTM()?.inverse();
+  if (zoom.value === 1 || !matrix) return;
+  drag = { from: new DOMPoint(e.clientX, e.clientY).matrixTransform(matrix), centre: { ...centre.value }, matrix };
+  (e.currentTarget as Element).setPointerCapture(e.pointerId);
+}
+function onMove(e: PointerEvent) {
+  if (!drag) return;
+  // Measured with the view as it was when the drag began, so the picture follows the pointer.
+  const now = new DOMPoint(e.clientX, e.clientY).matrixTransform(drag.matrix);
+  centre.value = { x: drag.centre.x - (now.x - drag.from.x), y: drag.centre.y - (now.y - drag.from.y) };
+}
+const onUp = () => (drag = null);
 </script>
 
 <template>
-  <svg :viewBox="`-20 -20 ${W + 40} ${H + 40}`" class="setup-view" role="img" :aria-label="`Setup ${setup.index} layout`">
+  <div class="tools">
+    <v-btn :icon="mdiMagnifyPlusOutline" size="small" variant="text" aria-label="Zoom in" title="Zoom in" data-test="setup-zoom-in" @click="zoomBy(1.5)" />
+    <v-btn :icon="mdiMagnifyMinusOutline" size="small" variant="text" aria-label="Zoom out" title="Zoom out" :disabled="zoom === 1" data-test="setup-zoom-out" @click="zoomBy(1 / 1.5)" />
+    <v-btn :icon="mdiSelectionSearch" size="small" variant="text" aria-label="Fit the parts" title="Fit the parts" data-test="setup-fit-parts" @click="fitParts" />
+    <v-btn :icon="mdiFitToPageOutline" size="small" variant="text" aria-label="Show the whole blank" title="Show the whole blank" :disabled="zoom === 1" data-test="setup-show-all" @click="showAll" />
+    <span class="text-caption text-medium-emphasis ml-2" data-test="setup-zoom">{{ zoom === 1 ? 'Scroll to zoom' : `${zoom.toFixed(1)}× · drag to move, double click for the whole blank` }}</span>
+  </div>
+  <svg
+    ref="svg"
+    :viewBox="viewBox"
+    class="setup-view"
+    :class="{ zoomed: zoom > 1 }"
+    role="img"
+    :aria-label="`Setup ${setup.index} layout`"
+    @wheel="onWheel"
+    @pointerdown="onDown"
+    @pointermove="onMove"
+    @pointerup="onUp"
+    @pointercancel="onUp"
+    @dblclick="showAll"
+  >
     <rect x="0" y="0" :width="W" :height="H" class="blank" />
     <line v-if="setup.pinHoles.length && !tile" :x1="W / 2" y1="-12" :x2="W / 2" :y2="H + 12" class="axis" />
     <g v-for="p in placed" :key="p.id">
@@ -128,9 +226,22 @@ const cutsOutline = computed(() => props.setup.operationKeys.some((k) => k.endsW
 </template>
 
 <style scoped>
+.tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+}
 .setup-view {
   width: 100%;
-  max-height: 460px;
+  max-height: 640px;
+  touch-action: none;
+}
+.setup-view.zoomed {
+  cursor: grab;
+}
+/* Lines keep their weight on the screen however far in the picture is zoomed. */
+.setup-view :is(rect, polygon, circle, line) {
+  vector-effect: non-scaling-stroke;
 }
 .blank {
   fill: #2e323b;
