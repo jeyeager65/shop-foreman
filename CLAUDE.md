@@ -101,6 +101,12 @@ Ask before making product decisions.
   so they add up over jobs: fill them or resurface. Fixed pin sockets with a jig to
   set the stock's zero are a later idea, not built.
 - Write `(Stock: ...)` and `(ToolDef ...)` comments in cnc-gcode-tools' format.
+- For a CAM program of the user's own, each setup is also a drawing (`src/job/blankDrawing.ts`, offered beside its
+  G-code file on Cut and in the zip's `drawings/`): the shapes as designed, never toolpaths, in mm from the stock's
+  front-left corner, a layer for each kind of cut (drill, pocket, on the line, inside cut, outside cut) at each
+  depth; as SVG (a named, coloured group a layer), as DXF (R12, layers named in words) and as DXF whose layers are
+  named as Estlcam reads them (`Part;;19.5`: kind, no tool, depth; a through cut the stock and `throughExtra`).
+  Tabs, bits and the order of cuts are that program's; a pocket hole's ramp is not drawn.
 - Tabs on by default for cutouts with up-cut bits, as high as a share of the stock's thickness (`tabs.heightPercent`,
   40%, 30 to 50% being usual; `holdingTabHeight`). **Holding tabs are placed by the app, never by hand, and never near a corner**
   (all of it is `tabCenters`, `src/cam/cuts.ts`): a loop is split at its corners into runs (a

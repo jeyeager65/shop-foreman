@@ -10,6 +10,7 @@ import { mdiChevronDown } from '@mdi/js';
 import ChecksStrip, { type Check } from '@/components/ChecksStrip.vue';
 import BatchCard from '@/components/BatchCard.vue';
 import { wholeProject } from '@/job/batch';
+import { type DrawingFormat, drawingFile, jobDrawings } from '@/job/blankDrawing';
 import { buildJob } from '@/job/buildJob';
 import PageHeader from '@/components/PageHeader.vue';
 import PanelTitle from '@/components/PanelTitle.vue';
@@ -245,6 +246,14 @@ const kitBytes = () => {
   const kit = job.value!.plan.installKit;
   return buildInstallKit3mf(JSON.parse(JSON.stringify(kit)) as typeof kit, wasmUrl);
 };
+/** Each setup as a drawing, for a CAM program of the user's own: by its G-code file's name. */
+const drawings = computed(() => (job.value && machine.value ? jobDrawings(job.value, machine.value) : []));
+function downloadDrawing(gcodeName: string, format: DrawingFormat) {
+  const drawing = drawings.value.find((d) => `${d.name}.gcode` === gcodeName);
+  if (!drawing || !machine.value) return;
+  const file = drawingFile(drawing, format, machine.value);
+  download(file.name, file.text, file.type);
+}
 const zipBusy = ref(false);
 /** Every G-code file, the lists, and the 3D prints the job has (install kit, slide shims), in one ZIP. */
 async function downloadAll() {
@@ -253,7 +262,9 @@ async function downloadAll() {
   kitError.value = '';
   try {
     const { slug } = store.project;
+    const forCam = machine.value ? drawings.value.flatMap((d) => (['svg', 'dxf', 'estlcam'] as const).map((format) => drawingFile(d, format, machine.value!))) : [];
     const extras = [
+      ...forCam.map((f) => ({ path: `drawings/${f.name}`, text: f.text })),
       ...(lists.value ? [{ path: listsFileName(slug), text: listsPage() }] : []),
       ...(job.value.plan.installKit.length ? [{ path: installKitFileName(slug), bytes: await kitBytes() }] : []),
       ...(lists.value?.shims ? [{ path: slideShimsFileName(slug), bytes: buildSlideShims3mf(lists.value.shims) }] : []),
@@ -420,7 +431,15 @@ function onParsed(parser: GCodeParserInstance) {
               <span class="text-medium-emphasis mr-3">FluidNC</span>
               <v-btn variant="text" size="small" :disabled="f.index === fileIndex" @click="fileIndex = f.index">Preview</v-btn>
               <v-btn variant="text" color="primary" size="small" @click="download(f.name, f.text)">Download</v-btn>
+              <v-btn variant="text" size="small" title="The setup as a drawing, a group a kind of cut and depth" data-test="drawing-svg" @click="downloadDrawing(f.name, 'svg')">SVG</v-btn>
+              <v-btn variant="text" size="small" title="The setup as a drawing, a layer a kind of cut and depth" data-test="drawing-dxf" @click="downloadDrawing(f.name, 'dxf')">DXF</v-btn>
+              <v-btn variant="text" size="small" title="The same, its layers named as Estlcam reads them to make its toolpaths" data-test="drawing-estlcam" @click="downloadDrawing(f.name, 'estlcam')">Estlcam</v-btn>
             </div>
+          </div>
+          <div v-if="drawings.length" class="text-caption text-medium-emphasis mt-1 mb-2" data-test="drawings-note">
+            SVG, DXF, Estlcam: each setup as a drawing in mm for a CAM program of your own, the stock's front-left corner at 0,0, one layer for each kind of cut
+            and depth (outside cut, inside cut, pocket, drill, on the line). The shapes are as designed: bits, tabs and the order of cuts are that program's, and
+            a pocket hole's ramp is not drawn. Estlcam's layers are named as it reads them (Automatic, Create objects automatically), with no tool.
           </div>
           <div v-if="(job.plan.installKit.length || lists?.shims || lists?.slideJigs || printedHandles.length) && several" class="font-weight-bold text-primary">3D prints</div>
           <div v-if="lists?.slideJigs && store.project" class="d-flex align-center phone-wrap" data-test="slide-jigs-file">
