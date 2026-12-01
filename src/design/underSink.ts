@@ -22,7 +22,7 @@
  * what an existing cabinet starts with: nothing is fitted to sides that may be out of square. Derived; never stored.
  */
 import type { CabinetDesign, CabinetInside, DrawerSettings, Feature, Hardware, Length, Material, Mm, Obstacle, ObstacleKind, Organizer, Part, Point, Slide, Vec3 } from '@/model';
-import { MM_PER_INCH } from '@/units';
+import { DEFAULT_UNIT_PREFERENCES, MM_PER_INCH, formatLength } from '@/units';
 import { SHELF_SIDE_CLEARANCE, hasTopPanel, insideDepth } from './case';
 import { type DoorRackBuild, deriveDoorRacks } from './doorRacks';
 import { rect } from './doors';
@@ -543,9 +543,18 @@ function underSinkInBox(cabinet: CabinetDesign, materials: Material[], hardware:
   };
   /**
    * How far below the top of walls `high` high a low front's top is, and how far down a scoop goes: what the
-   * cabinet says, or the usual, less where the front would be left too little over the groove of its bottom.
+   * cabinet says, or the usual. The usual is less where the front would be left too little over the groove of its
+   * bottom; what the cabinet says is refused there, with the most these walls allow.
    */
-  const frontDrop = (high: Mm, tFloor: Mm): Mm => Math.max(0, Math.min(sink.trayFrontDrop?.mm ?? TRAY_WALL - TRAY_FRONT, high - (BOX_GROOVE_UP + tFloor + FRONT_OVER_GROOVE)));
+  const frontDrop = (high: Mm, tFloor: Mm): Mm => {
+    const most = Math.max(0, high - (BOX_GROOVE_UP + tFloor + FRONT_OVER_GROOVE));
+    const asked = sink.trayFrontDrop?.mm;
+    if (asked !== undefined && asked > most + 1e-6) {
+      const say = (mm: Mm) => formatLength(mm, DEFAULT_UNIT_PREFERENCES.sizes);
+      throw new Error(`The trays' fronts cannot go ${say(asked)} down: a tray with walls ${say(high)} high must keep ${say(FRONT_OVER_GROOVE)} of its front over its bottom's groove. The most is ${say(most)}.`);
+    }
+    return Math.min(asked ?? TRAY_WALL - TRAY_FRONT, most);
+  };
   /**
    * The hand-hold scooped out of the top edge of a front `across` wide and `h` high: its points from right to left,
    * down to where a low front's top would be, along a flat, and back up in an easy curve the bit can follow. A

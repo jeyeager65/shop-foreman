@@ -60,10 +60,9 @@ describe("a tray's front", () => {
     const scooped = front('scoop', '2"');
     const ys = (scooped.features[0] as Extract<Feature, { kind: 'cutout' }>).outline.filter((p) => p.y > 1).map((p) => p.y);
     expect(scooped.size.height - Math.min(...ys)).toBeCloseTo(2 * MM_PER_INCH, 6);
-    // Asked too much, a front keeps 1/2" over its bottom's groove.
-    const least = front('low', '6"');
-    expect(least.size.height).toBeGreaterThan(MM_PER_INCH);
-    expect(least.size.height).toBeLessThan(TRAY_WALL - 2 * MM_PER_INCH);
+    // Asked more than leaves 1/2" of the front over its bottom's groove, it is refused, low or scooped, with the most.
+    expect(() => front('low', '6"')).toThrow(/cannot go 6" down.*The most is/);
+    expect(() => front('scoop', '6"')).toThrow(/cannot go 6" down/);
   });
 
   it('a narrow tray has one too, down to the narrowest made, with narrower shoulders', () => {
