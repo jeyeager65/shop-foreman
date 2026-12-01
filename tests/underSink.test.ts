@@ -71,7 +71,7 @@ describe('under a sink', () => {
       // 1/2" walls round a 1/4" bottom in a groove, rabbeted corners; the front wall is lower.
       const side = named(parts, 'Bottom tray, left side');
       expect(L(side.size.thickness)).toMatch(/1\/2"|15\/32"/);
-      expect(side.features.map((f) => f.id)).toEqual(['cutout', 'box-groove', 'box-rabbet-front', 'box-rabbet-back']);
+      expect(side.features.map((f) => f.id)).toEqual(['cutout', 'box-groove', 'box-housing-front', 'box-rabbet-back']);
       expect([named(parts, 'Bottom tray, front').size.height, named(parts, 'Bottom tray, back').size.height]).toEqual([TRAY_FRONT, TRAY_WALL]);
       // The tray and its two slides fill the space between the build-outs, which stand against the case sides.
       const [left, right] = [named(all, 'Left side'), named(all, 'Right side')].map(partBox);

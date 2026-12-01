@@ -477,7 +477,7 @@ export function deriveCabinetParts(project: Project, shop: Shop): Part[] {
   const parts = cabinetsOf(project).flatMap((cabinet) => [
     // An existing case: nothing of it is made, only what goes inside it.
     ...(cabinet.existing ? [] : madeCase(cabinet)),
-    ...(deriveUnderSink(cabinet, shop.materials, shop.hardware)?.parts ?? []),
+    ...(deriveUnderSink(cabinet, shop.materials, shop.hardware, project.context.fronts?.drawers)?.parts ?? []),
     // A false front's blocks, or the tray behind one that tips out.
     ...falseFrontParts(project, cabinet, shop.materials),
   ]);

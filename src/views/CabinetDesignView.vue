@@ -35,6 +35,7 @@ import { type SubTopic, type Topic, useTopics } from '@/components/topics';
 import RoomLookFields from '@/components/RoomLookFields.vue';
 import PiecePicker, { type PickerGroup } from '@/components/PiecePicker.vue';
 import { pieceGroups } from '@/design/pieceGroups';
+import FingerSizeFields from '@/components/FingerSizeFields.vue';
 import LengthField from '@/components/LengthField.vue';
 import PageHeader from '@/components/PageHeader.vue';
 import PanelTitle from '@/components/PanelTitle.vue';
@@ -156,6 +157,9 @@ import {
   createObstacle,
   OBSTACLE_KINDS,
   MOUNTINGS,
+  TRAY_FRONTS,
+  TRAY_JOINTS,
+  TRAY_SET_BACK,
   trayMounting,
   deriveWayIn,
   applianceFootprint,
@@ -574,9 +578,21 @@ function setBlindForward(o: Organizer, on: boolean) {
   if (on) o.forward = true;
   else delete o.forward;
 }
+/** The trays' corner joint: the cabinet's own, or the project's drawer boxes'. */
+function setTrayJoint(value: string) {
+  const inside = cabinet.value.inside;
+  if (!inside) return;
+  const joint = TRAY_JOINTS.find((j) => j.value === value)?.value;
+  if (!joint || joint === 'project') delete inside.trayJoint;
+  else inside.trayJoint = joint;
+}
 function setTraySlides(o: Organizer, value: string) {
   if (value === 'bottom') o.slides = 'bottom';
-  else delete o.slides;
+  else {
+    delete o.slides;
+    // (Only a tray on bottom-mount slides has a width of its own.)
+    delete o.width;
+  }
 }
 const existingWrong = computed(() => (existing.value ? existingProblems(existing.value) : []));
 
@@ -1178,11 +1194,15 @@ function addOrganizer(kind: Organizer['kind'], tall = false) {
   const made = createOrganizer(kind, inside.organizers);
   // A tall tray holds bottles standing up.
   if (tall) made.wall = { mm: TALL_TRAY_WALL, unit: 'in' };
+  // A tray over another starts set back, to reach into the front of the one under it. Not round plumbing, where it needs its length.
+  // (A shelf with a tray each side of the plumbing goes back whatever is in the way.)
+  const overTray = inside.organizers.some((o) => o.kind === 'tray');
+  if (overTray && ((made.kind === 'tray' && made.up && !inside.obstacles.length) || made.kind === 'sideTrays')) made.setBack = { mm: TRAY_SET_BACK, unit: 'in' };
   inside.organizers = [...inside.organizers, made];
 }
 /** An optional length of an organizer: an empty field takes it away. */
-function setOrganizerLength(o: Organizer, field: 'wall' | 'fromLeft' | 'width' | 'height' | 'up', value: Length | null) {
-  if (value && value.mm >= 0) o[field] = value;
+function setOrganizerLength(o: Organizer, field: 'wall' | 'fromLeft' | 'width' | 'height' | 'up' | 'setBack', value: Length | null) {
+  if (value && (field === 'setBack' ? value.mm > 0 : value.mm >= 0)) o[field] = value;
   else delete o[field];
 }
 function setTiltOut(on: boolean) {
@@ -2638,11 +2658,17 @@ function notes(part: Part): string[] {
                   <LengthField :model-value="o.up ?? null" :label="o.kind === 'tray' || o.kind === 'blindTray' ? 'Above the floor' : 'Its top, above the floor'" optional empty-text="on the floor" @update:model-value="setOrganizerUp(o, $event)" />
                 </v-col>
                 <v-col v-if="o.kind === 'tray'" cols="6"><LengthField :model-value="o.wall ?? null" label="Its walls" optional :placeholder-mm="3.5 * 25.4" @update:model-value="setOrganizerLength(o, 'wall', $event)" /></v-col>
+                <v-col v-if="o.kind === 'tray' || o.kind === 'shelf' || o.kind === 'sideTrays'" cols="12">
+                  <LengthField :model-value="o.setBack ?? null" :label="o.kind === 'tray' ? 'Set back behind the other trays' : 'Set back behind the trays'" optional empty-text="in line with them" data-test="tray-set-back" @update:model-value="setOrganizerLength(o, 'setBack', $event)" />
+                </v-col>
                 <v-col v-if="o.kind === 'blindTray'" cols="12">
                   <v-switch :model-value="!!o.forward" label="It also comes forward, out of the door opening" color="primary" density="compact" hide-details data-test="blind-forward" @update:model-value="setBlindForward(o, !!$event)" />
                 </v-col>
                 <v-col v-if="o.kind === 'tray' && !(o.up && o.up.mm > 0)" cols="12">
                   <v-select :model-value="o.slides ?? 'sides'" label="Its slides" :items="TRAY_SLIDES" hide-details density="compact" data-test="tray-slides" @update:model-value="setTraySlides(o, $event)" />
+                </v-col>
+                <v-col v-if="o.kind === 'tray' && o.slides === 'bottom' && !(o.up && o.up.mm > 0)" cols="12">
+                  <LengthField :model-value="o.width ?? null" label="How wide, outside" optional empty-text="as a tray on slides at its sides" data-test="tray-width" @update:model-value="setOrganizerLength(o, 'width', $event)" />
                 </v-col>
               </template>
             </v-row>
@@ -2666,6 +2692,31 @@ function notes(part: Part): string[] {
             data-test="sink-mounting"
             @update:model-value="cabinet.inside.mounting = $event"
           />
+          <v-select
+            v-if="cabinet.inside.organizers.some((o) => o.kind !== 'shelf' && o.kind !== 'dividers')"
+            :model-value="cabinet.inside.trayFront ?? 'low'"
+            label="The trays' fronts"
+            :items="TRAY_FRONTS"
+            hide-details
+            density="compact"
+            class="mt-4"
+            data-test="tray-front"
+            @update:model-value="cabinet.inside.trayFront = $event"
+          />
+          <v-select
+            v-if="cabinet.inside.organizers.some((o) => o.kind !== 'shelf' && o.kind !== 'dividers')"
+            :model-value="cabinet.inside.trayJoint ?? 'project'"
+            label="The trays' corners"
+            :items="TRAY_JOINTS"
+            hide-details
+            density="compact"
+            class="mt-4"
+            data-test="tray-joint"
+            @update:model-value="setTrayJoint($event)"
+          />
+          <div v-if="cabinet.inside.organizers.some((o) => o.kind !== 'shelf' && o.kind !== 'dividers') && (cabinet.inside.trayJoint ?? context.fronts?.drawers.cornerJoint) === 'tabs'" class="mt-4">
+            <FingerSizeFields :box="cabinet.inside" :usual="context.fronts?.drawers.fingers" />
+          </div>
 
           <!-- On the doors and behind a false front. -->
           <SubHead>On the doors</SubHead>

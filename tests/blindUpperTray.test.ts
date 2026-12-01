@@ -105,10 +105,10 @@ describe('the upper blind corner tray that also comes forward', () => {
       expect(low.max[1]! - low.min[1]!).toBeLessThan(high.max[1]! - high.min[1]!);
       expect(low.min[2]!).toBeGreaterThan(high.max[2]!);
       expect(partBox(tray.find((x) => x.id.endsWith('/tray-side-left'))!).max[0]!).toBeLessThan(partBox(tray.find((x) => x.id.endsWith('/tray-side-right'))!).min[0]!);
-      // Made as the other trays are: its sides round the front and the back in rabbets, its bottom in a groove in all four.
+      // Made as the other trays are: its sides round the front (housed as high as it is) and the back in rabbets, its bottom in a groove in all four.
       const cuts = (end: string) => (tray.find((x) => x.id.endsWith(end))!.features ?? []).map((f) => f.id).filter((id) => id !== 'cutout').sort();
-      expect(cuts('/tray-side-left')).toEqual(['box-groove', 'box-rabbet-back', 'box-rabbet-front']);
-      expect(cuts('/tray-side-right')).toEqual(['box-groove', 'box-rabbet-back', 'box-rabbet-front']);
+      expect(cuts('/tray-side-left')).toEqual(['box-groove', 'box-housing-front', 'box-rabbet-back']);
+      expect(cuts('/tray-side-right')).toEqual(['box-groove', 'box-housing-front', 'box-rabbet-back']);
       expect(cuts('/tray-front')).toEqual(['box-groove']);
       expect(cuts('/tray-back')).toEqual(['box-groove']);
       const bottom = partBox(tray.find((x) => x.id.endsWith('/tray-bottom'))!);

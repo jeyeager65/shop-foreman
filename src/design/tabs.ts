@@ -38,6 +38,8 @@ export function tabReach(cabinet: Pick<CabinetDesign, 'joinery'>, thickness: Mm,
 export interface TabSizes {
   length: Mm;
   between: Mm;
+  /** The least left at each end of the joint. Left out: as even spacing leaves it. */
+  end?: Mm;
 }
 
 /** What a tab's size may be: no shorter than a slot a 1/4" bit can cut with its dog-bones, no longer than 6"; at least 1/4" between two. */
@@ -48,6 +50,7 @@ export function tabSizeOf(set?: TabSize): TabSizes {
   return {
     length: Math.min(TAB_LIMITS.most, Math.max(TAB_LIMITS.least, set?.length?.mm ?? TAB.length)),
     between: Math.max(TAB_LIMITS.betweenLeast, set?.between?.mm ?? TAB.between),
+    ...(set?.end && set.end.mm > 0 ? { end: set.end.mm } : {}),
   };
 }
 
@@ -62,6 +65,16 @@ export function tabSpans(length: Mm, size: TabSizes = TAB): TabSpan[] {
   const n = tabCount(length, size);
   const pitch = length / n;
   const tab = Math.min(size.length, length / 2);
+  // With a least for the ends that even spacing does not leave: that much is kept at each end, and as many tabs
+  // as fit between are spread from one to the other. (Too short a joint for that keeps the even spacing.)
+  const inner = length - 2 * (size.end ?? 0);
+  if (size.end && size.end > (pitch - tab) / 2 + 1e-9 && inner >= TAB_LIMITS.least) {
+    const each = Math.min(size.length, inner);
+    const count = Math.max(1, Math.floor((inner + size.between) / (each + size.between)));
+    const gap = count > 1 ? (inner - count * each) / (count - 1) : 0;
+    const start = count > 1 ? size.end : (length - each) / 2;
+    return Array.from({ length: count }, (_, i) => ({ from: start + i * (each + gap), to: start + i * (each + gap) + each }));
+  }
   return Array.from({ length: n }, (_, i) => ({ from: (i + 0.5) * pitch - tab / 2, to: (i + 0.5) * pitch + tab / 2 }));
 }
 

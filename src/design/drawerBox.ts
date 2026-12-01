@@ -140,7 +140,7 @@ const FRONT: Vec3 = [0, 0, 1];
 const BACK: Vec3 = [0, 0, -1];
 
 /** Up the end of a box front or back, clear of the groove: two screws, or a row up a tall box. */
-function cornerScrews(from: Mm, to: Mm): Mm[] {
+export function cornerScrews(from: Mm, to: Mm): Mm[] {
   if (to - from > 3 * POCKET_END_INSET) return pocketPositions(from, to);
   return railEndPositions(to - from).map((p) => from + p);
 }
@@ -236,29 +236,36 @@ export function deriveDrawerBox(
     };
     parts.push(withGrain(part, role, materials));
   };
-  /** The groove for the bottom, along the whole inside face of a wall. */
-  const groove = (run: Mm): Feature => ({ id: 'box-groove', kind: 'dado', face: 'A', outline: rect(0, BOX_GROOVE_UP, run, BOX_GROOVE_UP + tBottom), depth: BOX_GROOVE_DEPTH });
+  /**
+   * With finger joints the ends of every wall show at the corners, so the bottom's groove stops inside each: it
+   * reaches as far as the bottom does into the wall it meets (through a finger, where one is at that height), and
+   * half its width more for the round end the bit leaves.
+   */
+  const grooveStop = box.cornerJoint === 'tabs' ? Math.max(MIN_WALL_LEFT, t - BOX_GROOVE_DEPTH - tBottom / 2) : 0;
+  /** The groove for the bottom, along the inside face of a wall: the whole of it, or stopped `from` and `to` inside its ends. */
+  const groove = (run: Mm, from: Mm = grooveStop, to: Mm = grooveStop): Feature => ({ id: 'box-groove', kind: 'dado', face: 'A', outline: rect(from, BOX_GROOVE_UP, run - to, BOX_GROOVE_UP + tBottom), depth: BOX_GROOVE_DEPTH });
   const boxId = box.materials.boxId;
 
   // The sides run the full length. Rabbeted, each end takes the box front or back.
   const rabbet = (id: string, from: Mm): Feature[] => (rabbeted ? [{ id, kind: 'dado', face: 'A', outline: rect(from, 0, from + t, height), depth: BOX_RABBET_DEPTH }] : []);
-  // Finger joints: the tabs are above the bottom's groove, the same on a wall's end and in the side it meets. The
-  // wall is at the very end of the side, so each slot is open at that end: the fingers of the corner.
-  const fingersFrom = BOX_GROOVE_UP + tBottom + MIN_WALL_LEFT;
-  const fingers = fingered ? tabSpans(height - fingersFrom, tabSizeOf(box.fingers)).map((s) => ({ from: fingersFrom + s.from, to: fingersFrom + s.to })) : [];
+  // Finger joints: the tabs are spread over the wall's whole height (the groove stops inside the corner, so one at
+  // its height is whole outside), the same on a wall's end and in the side it meets. The wall is at the very end
+  // of the side, so each slot is open at that end: the fingers of the corner.
+  const fingers = fingered ? tabSpans(height, tabSizeOf(box.fingers)) : [];
   const fingerSlots = (id: string, from: Mm): Feature[] => fingers.map((s, i) => tabSlot(`${id}-${i + 1}`, 'A', from, s.from, from + t, s.to));
   const sideSize = { width: length, height, thickness: t };
   // Looking at the inside face, the left side's front end is at x = 0 and the right side's at x = its length.
   // In a wide front the sides' front ends are housed whole: no rabbet there.
+  // (In a wide front the side's front end is housed, and the bottom runs on into the front: the groove runs out there.)
   add('box-side-left', 'Box side, left', 'boxSide', boxId, sideSize, { origin: [x0 + t, y0, z0], xAxis: BACK, yAxis: UP }, [
-    groove(length),
+    groove(length, wide ? 0 : grooveStop),
     ...(wide ? [] : rabbet('box-rabbet-front', 0)),
     ...rabbet('box-rabbet-back', length - t),
     ...(wide ? [] : fingerSlots('box-front', 0)),
     ...fingerSlots('box-back', length - t),
   ]);
   add('box-side-right', 'Box side, right', 'boxSide', boxId, sideSize, { origin: [x0 + width - t, y0, z0 - length], xAxis: FRONT, yAxis: UP }, [
-    groove(length),
+    groove(length, grooveStop, wide ? 0 : grooveStop),
     ...rabbet('box-rabbet-back', 0),
     ...(wide ? [] : rabbet('box-rabbet-front', length - t)),
     ...fingerSlots('box-back', 0),

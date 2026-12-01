@@ -9,8 +9,11 @@
  *   from side to side, cut round the plumbing where it reaches it; or that shelf with a narrow tray on
  *   it each side of the plumbing, for a trap that comes too far forward for one tray to go round.
  *
- * A tray is a drawer box with no front: 1/2" walls, rabbeted corners, a 1/4" bottom in a groove, its
- * front wall lower than the rest (the drawer boxes' own sizes, `drawerBox.ts`). Its slides hang on
+ * A tray is a drawer box with no front: 1/2" walls, its corners joined as the project's drawer boxes are (rabbets,
+ * pocket screws or finger joints), a 1/4" bottom in a groove, its front wall lower than the rest (each side housed
+ * for it only as high as it is) or as high with a scooped hand-hold (the drawer boxes' own sizes, `drawerBox.ts`).
+ * A tray on the floor may lie on bottom-mount slides under trays on strips, and a tray may be set back behind the
+ * others to reach into the one under it. Its slides hang on
  * build-out strips on the case sides, as a drawer's do behind a face frame: layers of the case
  * material, enough of them to bring the slide past the edge of the door opening and clear of the
  * hinges (in an existing case, by how far its hinges were measured to stand in). A tray beside the plumbing has no case side at its inner edge: a standard on the shelf
@@ -18,17 +21,19 @@
  * rails laid flat, squared on the bench and screwed to the cabinet's floor; the trays roll over the rails. It is
  * what an existing cabinet starts with: nothing is fitted to sides that may be out of square. Derived; never stored.
  */
-import type { CabinetDesign, CabinetInside, Feature, Hardware, Length, Material, Mm, Obstacle, ObstacleKind, Organizer, Part, Point, Slide, Vec3 } from '@/model';
+import type { CabinetDesign, CabinetInside, DrawerSettings, Feature, Hardware, Length, Material, Mm, Obstacle, ObstacleKind, Organizer, Part, Point, Slide, Vec3 } from '@/model';
 import { MM_PER_INCH } from '@/units';
 import { SHELF_SIDE_CLEARANCE, hasTopPanel, insideDepth } from './case';
 import { type DoorRackBuild, deriveDoorRacks } from './doorRacks';
 import { rect } from './doors';
-import { BOX_BOTTOM_PLAY, BOX_CLEAR_UNDER, BOX_GROOVE_DEPTH, BOX_GROOVE_UP, BOX_RABBET_DEPTH, BUILD_OUT_HEIGHT } from './drawerBox';
+import { BOX_BOTTOM_PLAY, BOX_CLEAR_UNDER, BOX_GROOVE_DEPTH, BOX_GROOVE_UP, BOX_RABBET_DEPTH, BUILD_OUT_HEIGHT, cornerScrews } from './drawerBox';
 import { withGrain } from './grain';
 import { deriveCabinetOpenings } from './openings';
+import { pocketRow } from './pocketHoles';
 import { isSlide } from './slides';
 import { sinkBowlBlock } from './sinks';
 import { boxOf, constructionRules, shiftedParts, thicknessOf, toeKickOf } from './style';
+import { tabSizeOf, tabSlot, tabSpans, tabbedOutline } from './tabs';
 
 /** The least a tray's slide stands in from the edge of the door opening, each side: the hinges stand in it. Tune me. */
 export const HINGE_CLEAR: Mm = (5 * MM_PER_INCH) / 8;
@@ -38,6 +43,27 @@ export const PULLOUT_SETBACK: Mm = MM_PER_INCH;
 export const TRAY_WALL: Mm = 3.5 * MM_PER_INCH;
 /** The height of a tray's front wall: lower, to see and reach in. Tune me. */
 export const TRAY_FRONT: Mm = 2.25 * MM_PER_INCH;
+/** A scooped front: the least of its top edge left at each end, and the narrowest scoop worth cutting (a narrower front is a low one). Tune me. */
+export const SCOOP_SHOULDER: Mm = 2 * MM_PER_INCH;
+export const SCOOP_LEAST: Mm = 3 * MM_PER_INCH;
+/** How far behind the tray under it a tray added over one starts, to reach into the lower one. Tune me. */
+export const TRAY_SET_BACK: Mm = 5 * MM_PER_INCH;
+/** The least wall left beside a recess or over the bottom's groove. */
+const MIN_WALL_LEFT: Mm = 4;
+/** How a tray's corners are joined: the project's drawer boxes' joint, and its fingers' size. */
+export type TrayBox = Pick<DrawerSettings, 'cornerJoint' | 'fingers'>;
+/** The front wall of a cabinet's trays, in words. */
+export const TRAY_FRONTS: { title: string; value: 'low' | 'scoop' }[] = [
+  { title: 'Lower than the sides', value: 'low' },
+  { title: 'As high as the sides, with a scooped hand-hold', value: 'scoop' },
+];
+/** How a cabinet's trays are joined at their corners, in words: the first follows the project. */
+export const TRAY_JOINTS: { title: string; value: 'project' | NonNullable<CabinetInside['trayJoint']> }[] = [
+  { title: "As the project's drawer boxes", value: 'project' },
+  { title: 'Rabbets in the sides', value: 'rabbet' },
+  { title: 'Pocket screws', value: 'pocketScrews' },
+  { title: 'Finger joints (tabs and slots, cut on the CNC)', value: 'tabs' },
+];
 /** The upper level above the cabinet's floor: the underside of an upper tray, the top of the shelf. Tune me. */
 export const UPPER_UP: Mm = 10 * MM_PER_INCH;
 /** Between a tray or the shelf and a block it is cut round. Tune me. */
@@ -338,15 +364,15 @@ function listed(blocks: ObstacleBlock[]): string {
 const capital = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 
 /** What stands under the sink of a cabinet that has one. Nothing for a cabinet with none, or one that cannot take it. */
-export function deriveUnderSink(cabinet: CabinetDesign, materials: Material[], hardware: Hardware[]): UnderSinkBuild | undefined {
+export function deriveUnderSink(cabinet: CabinetDesign, materials: Material[], hardware: Hardware[], trayBox?: TrayBox): UnderSinkBuild | undefined {
   // As `obstacleBlocks`: everything inside is worked out in the box's own frame, then stood where the box is.
   const { box, shift } = boxOf(cabinet, materials);
-  const build = underSinkInBox(box, materials, hardware);
+  const build = underSinkInBox(box, materials, hardware, trayBox);
   if (!build || !shift) return build;
   return { ...build, parts: shiftedParts(build.parts, shift), obstacles: build.obstacles.map((b) => ({ ...b, min: [b.min[0] + shift, b.min[1], b.min[2]] as Vec3, max: [b.max[0] + shift, b.max[1], b.max[2]] as Vec3 })) };
 }
 
-function underSinkInBox(cabinet: CabinetDesign, materials: Material[], hardware: Hardware[]): UnderSinkBuild | undefined {
+function underSinkInBox(cabinet: CabinetDesign, materials: Material[], hardware: Hardware[], made?: TrayBox): UnderSinkBuild | undefined {
   const sink = cabinet.inside;
   if (!sink || !takesSink(cabinet)) return undefined;
   const W = cabinet.size.width.mm;
@@ -395,17 +421,20 @@ function underSinkInBox(cabinet: CabinetDesign, materials: Material[], hardware:
   const C = PLUMBING_CLEAR;
 
   const parts: Part[] = [];
+  /** The outlines with a finger joint's tabs: a dog-bone at each tab's root, and only the CNC cuts them. */
+  const tabbedOutlines = new WeakSet<Point[]>();
   const add = (key: string, name: string, role: NonNullable<Part['role']>, materialId: string, size: Part['size'], placement: NonNullable<Part['placement']>, cut: Feature[] = [], outline?: Point[]) => {
+    const tabbed = !!outline && tabbedOutlines.has(outline);
     const part: Part = {
       id: `${cabinet.id}/sink-${key}`,
       designObjectId: cabinet.id,
       name,
       materialId,
       size,
-      features: [{ id: 'cutout', kind: 'cutout', face: 'A', outline: outline ?? rect(0, 0, size.width, size.height) }, ...cut],
+      features: [{ id: 'cutout', kind: 'cutout', face: 'A', outline: outline ?? rect(0, 0, size.width, size.height), ...(tabbed ? { dogBones: true } : {}) }, ...cut],
       role,
       placement,
-      ...(outline ? { shaped: true } : {}),
+      ...(tabbed ? { tabbed: true as const } : outline ? { shaped: true } : {}),
     };
     parts.push(withGrain(part, role, materials));
   };
@@ -457,8 +486,72 @@ function underSinkInBox(cabinet: CabinetDesign, materials: Material[], hardware:
   // A tray from side to side runs between the two build-outs.
   const [left, right] = [spanL + clear, spanR - clear];
 
+  // A tray's corners are joined as the project's drawer boxes are: rabbets in the sides, butt joints with pocket
+  // screws through the front and the back, or finger joints.
+  // A cabinet may say its own (a project with no drawers is never asked its drawer boxes' joint).
+  const joint = sink.trayJoint ?? made?.cornerJoint ?? 'rabbet';
+  /** How far the front and the back reach into, or through, each side. */
+  const reach = joint === 'rabbet' ? BOX_RABBET_DEPTH : joint === 'tabs' ? t : 0;
+  /**
+   * A finger joint's tabs up the end of a wall `h` high: evenly over its whole height, at the bottom's groove too.
+   * (The grooves stop inside the corner, `sideGroove`, so a finger there is whole on the outside.)
+   */
+  const fingersOf = (h: Mm, _tFloor: Mm) => (joint === 'tabs' ? tabSpans(h, tabSizeOf({ ...made?.fingers, ...sink.fingers })) : []);
+  /**
+   * The groove for the bottom along the inside of a wall `run` long, its fingers counted. With finger joints the
+   * ends of every wall show at the corners, so the groove stops inside each: it reaches as far as the bottom does
+   * into the wall it meets (through a finger, where one is at that height), and half its width more for the round
+   * end the bit leaves.
+   */
+  const sideGroove = (run: Mm, tFloor: Mm): Feature => {
+    const stop = joint === 'tabs' ? Math.max(MIN_WALL_LEFT, t - BOX_GROOVE_DEPTH - tFloor / 2) : 0;
+    return { id: 'box-groove', kind: 'dado', face: 'A', outline: rect(stop, BOX_GROOVE_UP, run - stop, BOX_GROOVE_UP + tFloor), depth: BOX_GROOVE_DEPTH };
+  };
+  /**
+   * What a side `sideHigh` high has at an end, `from` along it, for the wall `h` high that meets it there: a rabbet,
+   * or a slot for each finger. For a wall lower than the side the rabbet stops at the wall's top: a housing with one
+   * inside corner, which is relieved as a dado's is.
+   */
+  const sideEnd = (which: 'front' | 'back', from: Mm, h: Mm, sideHigh: Mm, tFloor: Mm): Feature[] => {
+    if (joint === 'rabbet') return [{ id: h < sideHigh - 0.01 ? `box-housing-${which}` : `box-rabbet-${which}`, kind: 'dado', face: 'A', outline: rect(from, 0, from + t, h), depth: BOX_RABBET_DEPTH }];
+    return fingersOf(h, tFloor).map((s, i) => tabSlot(`box-${which}-${i + 1}`, 'A', from, s.from, from + t, s.to));
+  };
+  /** A front's or a back's outline: its fingers, and `top`, more points along its top edge from right to left (a scoop). */
+  const wallShape = (across: Mm, h: Mm, tFloor: Mm, top: Point[] = []): Point[] | undefined => {
+    if (joint !== 'tabs') return top.length ? [{ x: 0, y: 0 }, { x: across, y: 0 }, { x: across, y: h }, ...top, { x: 0, y: h }] : undefined;
+    const spans = fingersOf(h, tFloor);
+    const outline = tabbedOutline(across, h, { x0: { reach: t, spans }, x1: { reach: t, spans } }, top);
+    tabbedOutlines.add(outline);
+    return outline;
+  };
+  /** Pocket screws through each end of a front or a back into the sides, above the groove. */
+  const wallScrews = (face: 'A' | 'B', h: Mm, tFloor: Mm): Feature[] => {
+    if (joint !== 'pocketScrews') return [];
+    const at = cornerScrews(BOX_GROOVE_UP + tFloor, h);
+    return [...pocketRow('box-pocket-x0', face, 'x0', at), ...pocketRow('box-pocket-x1', face, 'x1', at)];
+  };
+  /**
+   * The hand-hold scooped out of the top edge of a front `across` wide and `h` high: its points from right to left,
+   * down to where a low front's top would be and back up in an easy curve the bit can follow. None for a front
+   * too narrow for one: that one is made low.
+   */
+  const scoop = (across: Mm, h: Mm): Point[] => {
+    const deep = TRAY_WALL - TRAY_FRONT;
+    const wide = across - 2 * (reach + SCOOP_SHOULDER);
+    if (sink.trayFront !== 'scoop' || wide < SCOOP_LEAST) return [];
+    const run = Math.min(1.5 * deep, wide / 2);
+    const steps = 12;
+    const ease = (u: number) => (deep * (1 - Math.cos(Math.PI * u))) / 2;
+    const [xl, xr] = [(across - wide) / 2, (across + wide) / 2];
+    const points: Point[] = [];
+    for (let i = 0; i <= steps; i++) points.push({ x: xr - (run * i) / steps, y: h - ease(i / steps) });
+    for (let i = steps; i >= 0; i--) if (xl + (run * i) / steps < points.at(-1)!.x - 0.01) points.push({ x: xl + (run * i) / steps, y: h - ease(i / steps) });
+    return points;
+  };
+
   /** The layers of a build-out on a case side, beside a tray `L` long whose walls stand from `y0`. */
-  const buildOut = (key: string, name: string, side: 'left' | 'right', y0: Mm, L: Mm) => {
+  const buildOut = (key: string, name: string, side: 'left' | 'right', y0: Mm, L: Mm, back: Mm = 0) => {
+    const face = front - back;
     const y = y0 + (TRAY_WALL - BUILD_OUT_HEIGHT) / 2;
     // A strip on the cabinet's own side is set level on a pair of printed stands; one on the shelf is not that high off anything.
     const up = Math.round((y - floor) * 100) / 100;
@@ -466,8 +559,8 @@ function underSinkInBox(cabinet: CabinetDesign, materials: Material[], hardware:
     for (let i = 0; i < layers; i++) {
       const n = layers > 1 ? ` ${i + 1}` : '';
       const size = { width: L, height: BUILD_OUT_HEIGHT, thickness: tCase };
-      if (side === 'left') add(`${key}/strip-left${i ? `-${i + 1}` : ''}`, `${name}, build-out strip, left${n}`, 'buildOut', caseId, size, { origin: [tCase * (i + 2), y, front], xAxis: BACK, yAxis: UP });
-      else add(`${key}/strip-right${i ? `-${i + 1}` : ''}`, `${name}, build-out strip, right${n}`, 'buildOut', caseId, size, { origin: [W - tCase * (i + 2), y, front - L], xAxis: FRONT, yAxis: UP });
+      if (side === 'left') add(`${key}/strip-left${i ? `-${i + 1}` : ''}`, `${name}, build-out strip, left${n}`, 'buildOut', caseId, size, { origin: [tCase * (i + 2), y, face], xAxis: BACK, yAxis: UP });
+      else add(`${key}/strip-right${i ? `-${i + 1}` : ''}`, `${name}, build-out strip, right${n}`, 'buildOut', caseId, size, { origin: [W - tCase * (i + 2), y, face - L], xAxis: FRONT, yAxis: UP });
     }
   };
 
@@ -477,7 +570,11 @@ function underSinkInBox(cabinet: CabinetDesign, materials: Material[], hardware:
    * sides; when too little would be left (a block at a side, or one far forward) it is made shorter, to stop
    * in front of them. Gives back how long it came out.
    */
-  const tray = (key: string, name: string, x0: Mm, x1: Mm, y0: Mm, advice = '', high: Mm = TRAY_WALL, under?: { fits: Length[] }): Mm => {
+  const tray = (key: string, name: string, x0: Mm, x1: Mm, y0: Mm, advice = '', high: Mm = TRAY_WALL, under?: { fits: Length[] }, back: Mm = 0): Mm => {
+    // Set back, its front stands that far behind the other trays', on slides that much shorter.
+    const face = front - back;
+    const lengths = (under?.fits ?? fits).filter((l) => !back || l.mm + (under ? BOTTOM_SLIDE.rearClearance : (slide?.rearClearance ?? 0)) <= depth + face);
+    if (!lengths.length) throw new Error(`The ${name.toLowerCase()} is set back too far: no slide is short enough for what is left behind it.`);
     // On bottom-mount slides its bottom carries it: of the walls' material, not the thin one that lies in a groove and carries nothing.
     const [floorId, tFloor] = under ? [boxId, t] : [bottomId, tBottom];
     const width = x1 - x0;
@@ -487,10 +584,10 @@ function underSinkInBox(cabinet: CabinetDesign, materials: Material[], hardware:
     type Notch = { x0: Mm; x1: Mm; front: Mm; deep: Mm };
     let chosen: { length: Length; hits: ObstacleBlock[]; notch?: Notch } | undefined;
     let first: ObstacleBlock[] = [];
-    for (const length of under?.fits ?? fits) {
-      const rear = front - length.mm;
+    for (const length of lengths) {
+      const rear = face - length.mm;
       const hits = blocks.filter((b) => y0 + high > b.min[1] - C && y0 - BOX_CLEAR_UNDER < b.max[1] && rear < b.max[2] + C && x0 < b.max[0] + C && x1 > b.min[0] - C);
-      if (length === (under?.fits ?? fits)[0]) first = hits;
+      if (length === lengths[0]) first = hits;
       if (!hits.length) {
         chosen = { length, hits };
         break;
@@ -506,7 +603,7 @@ function underSinkInBox(cabinet: CabinetDesign, materials: Material[], hardware:
     if (!chosen) throw new Error(`The ${name.toLowerCase()} cannot go round ${listed(first)}: too little of it would be left, and no slide is short enough for it to stop in front.${advice}`);
     const { notch, hits } = chosen;
     const L = chosen.length.mm;
-    const rear = front - L;
+    const rear = face - L;
     const passed = first.filter((b) => !hits.includes(b));
     trays.push({ name, width, length: L, height: high, inside: { width: width - 2 * t, length: L - 2 * t }, cutRound: !!notch, ...(notch ? { round: listed(hits) } : {}), ...(passed.length ? { stopsAt: listed(passed) } : {}) });
     if (under) bottomSlides.push({ tray: `${cabinet.id}/sink-${key}`, name: BOTTOM_SLIDE.name, length: chosen.length, height: BOTTOM_SLIDE.height });
@@ -517,28 +614,34 @@ function underSinkInBox(cabinet: CabinetDesign, materials: Material[], hardware:
     }
     const id = (piece: string) => `${key}/${piece}`;
     const groove = (run: Mm): Feature => ({ id: 'box-groove', kind: 'dado', face: 'A', outline: rect(0, BOX_GROOVE_UP, run, BOX_GROOVE_UP + tFloor), depth: BOX_GROOVE_DEPTH });
-    const rabbet = (which: string, from: Mm): Feature => ({ id: which, kind: 'dado', face: 'A', outline: rect(from, 0, from + t, high), depth: BOX_RABBET_DEPTH });
+    const across = inside + 2 * reach;
+    // The front wall is lower than the sides, or as high with a hand-hold scooped out of its top edge.
+    const hold = scoop(across, high);
+    const frontHigh = hold.length ? high : high - (TRAY_WALL - TRAY_FRONT);
+    // Round a notch the back is in pieces, butted and pinned: only rabbets take them at the sides.
+    const backEnd = (from: Mm) => (notch && joint !== 'rabbet' ? [] : sideEnd('back', from, high, high, tFloor));
+    /** How far the pieces of a back round a notch reach into the sides. */
+    const backReach = joint === 'rabbet' ? BOX_RABBET_DEPTH : 0;
     const sideSize = { width: L, height: high, thickness: t };
-    // The sides run the full length, rabbeted at each end for the front and the back; their inside faces are face A.
-    add(id('tray-side-left'), `${name}, left side`, 'boxSide', boxId, sideSize, { origin: [x0 + t, y0, front], xAxis: BACK, yAxis: UP }, [groove(L), rabbet('box-rabbet-front', 0), rabbet('box-rabbet-back', L - t)]);
-    add(id('tray-side-right'), `${name}, right side`, 'boxSide', boxId, sideSize, { origin: [x1 - t, y0, rear], xAxis: FRONT, yAxis: UP }, [groove(L), rabbet('box-rabbet-back', 0), rabbet('box-rabbet-front', L - t)]);
-    const across = inside + 2 * BOX_RABBET_DEPTH;
-    // The front wall is lower. Its role is a back's: it has no front fastened to it and is never shown as one.
-    add(id('tray-front'), `${name}, front`, 'boxBack', boxId, { width: across, height: high - (TRAY_WALL - TRAY_FRONT), thickness: t }, { origin: [x1 - t + BOX_RABBET_DEPTH, y0, front - t], xAxis: LEFT, yAxis: UP }, [groove(across)]);
+    // The sides run the full length and take the front and the back at their ends; their inside faces are face A.
+    add(id('tray-side-left'), `${name}, left side`, 'boxSide', boxId, sideSize, { origin: [x0 + t, y0, face], xAxis: BACK, yAxis: UP }, [sideGroove(L, tFloor), ...sideEnd('front', 0, frontHigh, high, tFloor), ...backEnd(L - t)]);
+    add(id('tray-side-right'), `${name}, right side`, 'boxSide', boxId, sideSize, { origin: [x1 - t, y0, rear], xAxis: FRONT, yAxis: UP }, [sideGroove(L, tFloor), ...backEnd(0), ...sideEnd('front', L - t, frontHigh, high, tFloor)]);
+    // The front's role is a back's: it has no front fastened to it and is never shown as one. It shows, so its pocket screws go in from inside.
+    add(id('tray-front'), `${name}, front`, 'boxBack', boxId, { width: across, height: frontHigh, thickness: t }, { origin: [x1 - t + reach, y0, face - t], xAxis: LEFT, yAxis: UP }, [sideGroove(across, tFloor), ...wallScrews('A', frontHigh, tFloor)], wallShape(across, frontHigh, tFloor, hold));
     const into = BOX_GROOVE_DEPTH - BOX_BOTTOM_PLAY / 2;
-    const bottom = { x0: x0 + t - into, x1: x1 - t + into, front: front - t + into, rear: rear + t - into };
+    const bottom = { x0: x0 + t - into, x1: x1 - t + into, front: face - t + into, rear: rear + t - into };
     const bottomSize = { width: bottom.x1 - bottom.x0, height: bottom.front - bottom.rear, thickness: tFloor };
     const place = { origin: [bottom.x0, y0 + BOX_GROOVE_UP + tFloor, bottom.front] as Vec3, xAxis: RIGHT, yAxis: BACK };
     if (!notch) {
-      add(id('tray-back'), `${name}, back`, 'boxBack', boxId, { width: across, height: high, thickness: t }, { origin: [x0 + t - BOX_RABBET_DEPTH, y0, rear + t], xAxis: RIGHT, yAxis: UP }, [groove(across)]);
+      add(id('tray-back'), `${name}, back`, 'boxBack', boxId, { width: across, height: high, thickness: t }, { origin: [x0 + t - reach, y0, rear + t], xAxis: RIGHT, yAxis: UP }, [sideGroove(across, tFloor), ...wallScrews('B', high, tFloor)], wallShape(across, high, tFloor));
       add(id('tray-bottom'), `${name}, bottom`, 'boxBottom', floorId, bottomSize, place);
       return L;
     }
     template(`${name}: its notch`, x0, x1, [{ x0: notch.x0, x1: notch.x1, deep: notch.deep }], L);
     // Round the notch: the back in two, and three walls with their inside faces to the tray. Butt joints, glued and pinned.
     const wall = (piece: string, what: string, from: Plan2, dir: Plan2, length: Mm) => upright(id(piece), `${name}, ${what}`, 'boxBack', boxId, from, dir, length, y0, high, t, [groove(length)]);
-    wall('tray-back-left', 'back, left', [x0 + t - BOX_RABBET_DEPTH, rear], [1, 0], notch.x0 - t - (x0 + t) + BOX_RABBET_DEPTH);
-    wall('tray-back-right', 'back, right', [notch.x1 + t, rear], [1, 0], x1 - t - (notch.x1 + t) + BOX_RABBET_DEPTH);
+    wall('tray-back-left', 'back, left', [x0 + t - backReach, rear], [1, 0], notch.x0 - t - (x0 + t) + backReach);
+    wall('tray-back-right', 'back, right', [notch.x1 + t, rear], [1, 0], x1 - t - (notch.x1 + t) + backReach);
     wall('tray-notch-left', 'notch, left', [notch.x0, rear], [0, 1], notch.deep);
     wall('tray-notch-right', 'notch, right', [notch.x1, notch.front], [0, -1], notch.deep);
     wall('tray-notch-front', 'notch, front', [notch.x0 - t, notch.front], [1, 0], notch.x1 - notch.x0 + 2 * t);
@@ -558,13 +661,13 @@ function underSinkInBox(cabinet: CabinetDesign, materials: Material[], hardware:
     return L;
   };
   /** A tray from side to side, with its strips; on a frame, the frame is made once every such tray is. */
-  const across: { y0: Mm; L: Mm; high: Mm }[] = [];
-  const wide = (key: string, name: string, y0: Mm, advice = '', high: Mm = TRAY_WALL) => {
-    const L = tray(key, name, left, right, y0, advice, high);
-    across.push({ y0, L, high });
+  const across: { y0: Mm; L: Mm; high: Mm; back?: Mm }[] = [];
+  const wide = (key: string, name: string, y0: Mm, advice = '', high: Mm = TRAY_WALL, back: Mm = 0) => {
+    const L = tray(key, name, left, right, y0, advice, high, undefined, back);
+    across.push({ y0, L, high, back });
     if (mounting === 'frame') return;
-    buildOut(key, name, 'left', y0, L);
-    buildOut(key, name, 'right', y0, L);
+    buildOut(key, name, 'left', y0, L, back);
+    buildOut(key, name, 'right', y0, L, back);
   };
 
   // The organizers, from the floor up: each stands at its height, and none may stand in another.
@@ -655,8 +758,9 @@ function underSinkInBox(cabinet: CabinetDesign, materials: Material[], hardware:
       throw new Error(`There is no room for the ${over.name.toLowerCase()} over the ${under.name.toLowerCase()}: it must stand at least ${Math.ceil(up)} mm (${(Math.ceil((up / MM_PER_INCH) * 8) / 8).toFixed(3).replace(/0+$/, '').replace(/\.$/, '')}") above the cabinet's floor.`);
     }
   }
-  // A tray on bottom-mount slides: nothing carries it but the floor, so it runs from one edge of the door opening to
-  // the other, clear of the hinges, and stands alone (another tray's frame would stand on its slides).
+  // A tray on bottom-mount slides: nothing carries it but the floor. It is as wide as a tray on slides at its sides
+  // would be, which the open doors clear, or as wide as asked, in the middle of the door opening and never past the
+  // hinges. In a blind corner cabinet, or with a frame, it runs from one edge of the door opening to the other.
   const underFits = BOTTOM_SLIDE.lengths
     .map((text): Length => ({ mm: Number(text.replace('"', '')) * MM_PER_INCH, unit: 'in' }))
     .reverse()
@@ -665,22 +769,30 @@ function underSinkInBox(cabinet: CabinetDesign, materials: Material[], hardware:
   for (const l of levels) {
     if (l.o.kind !== 'tray') continue;
     if (!onBottomSlides(l.o)) {
-      wide(l.o.id, l.name, l.at, l.o.up ? ' Use a shelf with a tray each side of the plumbing.' : '', l.wall);
+      wide(l.o.id, l.name, l.at, l.o.up ? ' Use a shelf with a tray each side of the plumbing.' : '', l.wall, Math.max(0, l.o.setBack?.mm ?? 0));
       continue;
     }
-    if (sink.organizers.some((o) => o !== l.o && o.kind === 'tray')) throw new Error(`The ${l.name.toLowerCase()} on bottom-mount slides must be the only tray from side to side: what carries another tray would stand on its slides. Put it on slides at its sides, or take the other tray out.`);
+    // Trays over it hang on strips on the cabinet's sides, clear of it; a frame for them would stand on its slides.
+    if (mounting === 'frame' && sink.organizers.some((o) => o !== l.o && o.kind === 'tray')) throw new Error(`The ${l.name.toLowerCase()} on bottom-mount slides must be the only tray from side to side on a frame: the frame that carries another tray would stand on its slides. ${blind ? 'Put it on slides at its sides, or take the other tray out.' : "Hang the trays on build-out strips on the cabinet's sides, put it on slides at its sides, or take the other tray out."}`);
     if (!underFits.length) throw new Error(`The cabinet is too shallow for the ${l.name.toLowerCase()} on bottom-mount slides: none is short enough.`);
-    tray(l.o.id, l.name, openL, openR, l.at, '', l.wall, { fits: underFits });
+    let [bx0, bx1] = !blind && mounting === 'strips' ? [left, right] : [openL, openR];
+    const asked = l.o.width?.mm ?? 0;
+    if (asked > 0) {
+      if (asked > openR - openL + 0.01) throw new Error(`The ${l.name.toLowerCase()} is too wide: the door opening leaves ${Math.floor(openR - openL)} mm (${(Math.floor(((openR - openL) / MM_PER_INCH) * 16) / 16).toFixed(4).replace(/0+$/, '').replace(/\.$/, '')}") between the hinges.`);
+      [bx0, bx1] = [(openL + openR - asked) / 2, (openL + openR + asked) / 2];
+    }
+    tray(l.o.id, l.name, bx0, bx1, l.at, '', l.wall, { fits: underFits }, Math.max(0, l.o.setBack?.mm ?? 0));
   }
   /**
    * A frame that carries trays: `inL` and `inR` are the inner faces of its two standards, `held` the trays
    * between them. `whole`: it is the frame of the trays from side to side, which a shelf may not pass through.
    */
-  const makeFrame = (key: string, name: string, inL: Mm, inR: Mm, held: { y0: Mm; L: Mm; high: Mm }[], whole: boolean): NonNullable<UnderSinkBuild['frame']> => {
+  const makeFrame = (key: string, name: string, inL: Mm, inR: Mm, held: { y0: Mm; L: Mm; high: Mm; back?: Mm }[], whole: boolean): NonNullable<UnderSinkBuild['frame']> => {
     // Two standards on edge, as long as the longest tray and as high as the top slide, standing on two rails laid flat
     // on the cabinet's floor, front and back. With a tray above the bottom one, a tie on edge between the standards at
     // the back, under that tray, keeps them upright; it is left out when a block leaves it no room.
-    const L = Math.max(...held.map((a) => a.L));
+    // (As long as the tray that reaches furthest back: one set back starts behind the standards' front ends.)
+    const L = Math.max(...held.map((a) => a.L + (a.back ?? 0)));
     const rear = front - L;
     const base = floor + tCase;
     const top = Math.max(...held.map((a) => a.y0 + (TRAY_WALL + BUILD_OUT_HEIGHT) / 2));
@@ -837,16 +949,16 @@ function underSinkInBox(cabinet: CabinetDesign, materials: Material[], hardware:
       const on = (du: Mm, df: Mm, up = 0): Vec3 => [o[0] + u[0] * du + f[0] * df, o[1] + up, o[2] + u[2] * du + f[2] * df];
       const toBack: Vec3 = [-f[0], 0, -f[2]];
       const toLeft: Vec3 = [-u[0], 0, -u[2]];
-      const groove = (run: Mm): Feature => ({ id: 'box-groove', kind: 'dado', face: 'A', outline: rect(0, BOX_GROOVE_UP, run, BOX_GROOVE_UP + tBottom), depth: BOX_GROOVE_DEPTH });
-      const rabbet = (which: string, from: Mm): Feature => ({ id: which, kind: 'dado', face: 'A', outline: rect(from, 0, from + t, high), depth: BOX_RABBET_DEPTH });
       const side = { width: long, height: high, thickness: t };
       const inside = wide - 2 * t;
-      const full = inside + 2 * BOX_RABBET_DEPTH;
+      const full = inside + 2 * reach;
+      const hold = scoop(full, high);
+      const frontHigh = hold.length ? high : high - (TRAY_WALL - TRAY_FRONT);
       const into = BOX_GROOVE_DEPTH - BOX_BOTTOM_PLAY / 2;
-      add(`${key}/${ids.left[0]}`, `${l.name}, ${ids.left[1]}`, 'pullOut', boxId, side, { origin: on(t, 0), xAxis: toBack, yAxis: UP }, [groove(long), rabbet('box-rabbet-front', 0), rabbet('box-rabbet-back', long - t)]);
-      add(`${key}/${ids.right[0]}`, `${l.name}, ${ids.right[1]}`, 'pullOut', boxId, side, { origin: on(wide - t, -long), xAxis: f, yAxis: UP }, [groove(long), rabbet('box-rabbet-back', 0), rabbet('box-rabbet-front', long - t)]);
-      add(`${key}/${ids.front}`, `${l.name}, front`, 'pullOut', boxId, { width: full, height: high - (TRAY_WALL - TRAY_FRONT), thickness: t }, { origin: on(wide - t + BOX_RABBET_DEPTH, -t), xAxis: toLeft, yAxis: UP }, [groove(full)]);
-      add(`${key}/${ids.back}`, `${l.name}, back`, 'pullOut', boxId, { width: full, height: high, thickness: t }, { origin: on(t - BOX_RABBET_DEPTH, -(long - t)), xAxis: u, yAxis: UP }, [groove(full)]);
+      add(`${key}/${ids.left[0]}`, `${l.name}, ${ids.left[1]}`, 'pullOut', boxId, side, { origin: on(t, 0), xAxis: toBack, yAxis: UP }, [sideGroove(long, tBottom), ...sideEnd('front', 0, frontHigh, high, tBottom), ...sideEnd('back', long - t, high, high, tBottom)]);
+      add(`${key}/${ids.right[0]}`, `${l.name}, ${ids.right[1]}`, 'pullOut', boxId, side, { origin: on(wide - t, -long), xAxis: f, yAxis: UP }, [sideGroove(long, tBottom), ...sideEnd('back', 0, high, high, tBottom), ...sideEnd('front', long - t, frontHigh, high, tBottom)]);
+      add(`${key}/${ids.front}`, `${l.name}, front`, 'pullOut', boxId, { width: full, height: frontHigh, thickness: t }, { origin: on(wide - t + reach, -t), xAxis: toLeft, yAxis: UP }, [sideGroove(full, tBottom), ...wallScrews('A', frontHigh, tBottom)], wallShape(full, frontHigh, tBottom, hold));
+      add(`${key}/${ids.back}`, `${l.name}, back`, 'pullOut', boxId, { width: full, height: high, thickness: t }, { origin: on(t - reach, -(long - t)), xAxis: u, yAxis: UP }, [sideGroove(full, tBottom), ...wallScrews('B', high, tBottom)], wallShape(full, high, tBottom));
       add(`${key}/${ids.bottom}`, `${l.name}, bottom`, 'pullOut', bottomId, { width: inside + 2 * into, height: long - 2 * t + 2 * into, thickness: tBottom }, { origin: on(t - into, -t + into, BOX_GROOVE_UP + tBottom), xAxis: u, yAxis: toBack });
       trays.push({ name: l.name, width: wide, length: long, height: high, inside: { width: inside, length: long - 2 * t }, cutRound: false });
     };
@@ -932,12 +1044,15 @@ function underSinkInBox(cabinet: CabinetDesign, materials: Material[], hardware:
     tiltOut = { width, height, depth: deep };
   }
   /** A fixed shelf with its top at `level`, on a cleat at each side; `sides`: a tray on it each side of what is in the way. */
-  const fixedShelf = (key: string, name: string, level: Mm, sides: boolean) => {
+  const fixedShelf = (key: string, name: string, level: Mm, sides: boolean, back: Mm = 0) => {
+    // Set back, the shelf and everything on it start that far behind the trays under it.
+    const face = front - back;
     const suffix = key.slice('shelf'.length);
     const n = suffix ? ` ${suffix.slice(1)}` : '';
     // The shelf: from side to side and nearly to the back, its top at the upper level, on a cleat at each side.
     const shelf = { x0: tCase + SHELF_SIDE_CLEARANCE, x1: W - tCase - SHELF_SIDE_CLEARANCE, rear: -depth + SHELF_SIDE_CLEARANCE };
-    const size = { width: shelf.x1 - shelf.x0, height: front - shelf.rear, thickness: tCase };
+    const size = { width: shelf.x1 - shelf.x0, height: face - shelf.rear, thickness: tCase };
+    if (size.height < 6 * MM_PER_INCH) throw new Error(`The ${name.toLowerCase()} is set back too far: too little of it would be left.`);
     if (level > ceiling - 4 * MM_PER_INCH) throw new Error(`There is no room for the ${name.toLowerCase()}: it is too near the top of the cabinet.`);
     // Every block that passes through the board cuts a notch into it from the back: across the block, as far forward
     // as it comes. Where two notches meet the deeper one wins, so the back edge is a line of steps.
@@ -968,18 +1083,18 @@ function underSinkInBox(cabinet: CabinetDesign, materials: Material[], hardware:
       outline = points;
       template(`${name}: its notches`, shelf.x0, shelf.x1, notches.map((n) => ({ x0: n.x0 + shelf.x0, x1: n.x1 + shelf.x0, deep: n.deep })), size.height);
     }
-    add(key, name, 'shelf', caseId, size, { origin: [shelf.x0, level, front], xAxis: RIGHT, yAxis: BACK }, [], outline);
+    add(key, name, 'shelf', caseId, size, { origin: [shelf.x0, level, face], xAxis: RIGHT, yAxis: BACK }, [], outline);
     // A cleat stops in front of a block standing where it would run.
     const cleatY = level - tCase - SHELF_CLEAT;
     const cleatRear = (x0: Mm, x1: Mm) => {
       const inWay = blocks.filter((b) => b.min[1] < level - tCase && b.max[1] > cleatY && b.max[0] > x0 && b.min[0] < x1 && b.max[2] > shelf.rear);
       const rear = Math.max(shelf.rear, ...inWay.map((b) => b.max[2] + C));
-      if (front - rear < 3 * MM_PER_INCH) throw new Error(`There is no room for the cleat of the ${name.toLowerCase()}: ${listed(inWay)} is where it would be screwed to the side.`);
+      if (face - rear < 3 * MM_PER_INCH) throw new Error(`There is no room for the cleat of the ${name.toLowerCase()}: ${listed(inWay)} is where it would be screwed to the side.`);
       return rear;
     };
     const [rearL, rearR] = [cleatRear(tCase, 2 * tCase), cleatRear(W - 2 * tCase, W - tCase)];
-    upright(`${key}-cleat-left`, `Shelf${n} cleat, left`, 'pullOut', caseId, [tCase, front], [0, -1], front - rearL, cleatY, SHELF_CLEAT, tCase);
-    upright(`${key}-cleat-right`, `Shelf${n} cleat, right`, 'pullOut', caseId, [W - tCase, rearR], [0, 1], front - rearR, cleatY, SHELF_CLEAT, tCase);
+    upright(`${key}-cleat-left`, `Shelf${n} cleat, left`, 'pullOut', caseId, [tCase, face], [0, -1], face - rearL, cleatY, SHELF_CLEAT, tCase);
+    upright(`${key}-cleat-right`, `Shelf${n} cleat, right`, 'pullOut', caseId, [W - tCase, rearR], [0, 1], face - rearR, cleatY, SHELF_CLEAT, tCase);
     if (sides) {
       // A tray each side of the plumbing, rolling over the shelf: its outer slide on a build-out on the case side, its
       // inner one on a standard that stands on the shelf beside the plumbing. The plumbing is what comes down into the
@@ -992,22 +1107,22 @@ function underSinkInBox(cabinet: CabinetDesign, materials: Material[], hardware:
       if (!between.length) throw new Error('Nothing is in the way for a tray each side of it: use a tray from side to side.');
       const [inL, inR] = [Math.min(...between.map((b) => b.min[0])) - C, Math.max(...between.map((b) => b.max[0])) + C];
       const [keyL, keyR, nameL, nameR] = [`tray-left${suffix}`, `tray-right${suffix}`, `Left tray${n}`, `Right tray${n}`];
-      const lengthL = tray(keyL, nameL, left, inL - tCase - clear, y0);
-      const lengthR = tray(keyR, nameR, inR + tCase + clear, right, y0);
+      const lengthL = tray(keyL, nameL, left, inL - tCase - clear, y0, '', TRAY_WALL, undefined, back);
+      const lengthR = tray(keyR, nameR, inR + tCase + clear, right, y0, '', TRAY_WALL, undefined, back);
       const standard = BUILD_OUT_HEIGHT + BOX_CLEAR_UNDER;
-      upright(`${keyL}/standard`, `${nameL}, standard`, 'pullOut', caseId, [inL, front - lengthL], [0, 1], lengthL, level, standard, tCase);
-      upright(`${keyR}/standard`, `${nameR}, standard`, 'pullOut', caseId, [inR, front], [0, -1], lengthR, level, standard, tCase);
+      upright(`${keyL}/standard`, `${nameL}, standard`, 'pullOut', caseId, [inL, face - lengthL], [0, 1], lengthL, level, standard, tCase);
+      upright(`${keyR}/standard`, `${nameR}, standard`, 'pullOut', caseId, [inR, face], [0, -1], lengthR, level, standard, tCase);
       if (mounting === 'frame') {
         // No strip on the cabinet's sides: a second standard on the shelf carries each tray's outer slide.
-        upright(`${keyL}/standard-outer`, `${nameL}, outer standard`, 'pullOut', caseId, [spanL, front - lengthL], [0, 1], lengthL, level, standard, tCase);
-        upright(`${keyR}/standard-outer`, `${nameR}, outer standard`, 'pullOut', caseId, [spanR, front], [0, -1], lengthR, level, standard, tCase);
+        upright(`${keyL}/standard-outer`, `${nameL}, outer standard`, 'pullOut', caseId, [spanL, face - lengthL], [0, 1], lengthL, level, standard, tCase);
+        upright(`${keyR}/standard-outer`, `${nameR}, outer standard`, 'pullOut', caseId, [spanR, face], [0, -1], lengthR, level, standard, tCase);
       } else {
-        buildOut(keyL, nameL, 'left', y0, lengthL);
-        buildOut(keyR, nameR, 'right', y0, lengthR);
+        buildOut(keyL, nameL, 'left', y0, lengthL, back);
+        buildOut(keyR, nameR, 'right', y0, lengthR, back);
       }
     }
   };
-  for (const l of levels) if (l.o.kind === 'shelf' || l.o.kind === 'sideTrays') fixedShelf(l.o.id, l.name, l.at, l.o.kind === 'sideTrays');
+  for (const l of levels) if (l.o.kind === 'shelf' || l.o.kind === 'sideTrays') fixedShelf(l.o.id, l.name, l.at, l.o.kind === 'sideTrays', Math.max(0, l.o.setBack?.mm ?? 0));
   if (doorRacks) {
     // A rack may not swing into something that is in the way.
     const hit = blocks.filter((b) => b.max[2] > -doorRacks.reach);

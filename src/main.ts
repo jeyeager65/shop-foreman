@@ -117,7 +117,8 @@ void store.load().then(async () => {
       inside.organizers = [];
       for (const word of organizersAsked.split(',')) {
         // `tall`: a tray with 8" walls; `trash` or `trash2`: a pull-out for one or two bins, its number its place from the left side.
-        const [kind, up] = word.split(':');
+        // `tray:10:5`: a tray 10" up, its front 5" behind the other trays'.
+        const [kind, up, back] = word.split(':');
         // `narrow`: a narrow pull-out with tall walls, `dividers` (or `dividers6`: so many boards) vertical dividers; their number, too, is their place from the left side.
         // `blind`: a tray in the blind half of a blind corner cabinet, on sideways slides (with &corner=1:blind-left).
         const organizer = createOrganizer(kind === 'sides' ? 'sideTrays' : kind === 'shelf' ? 'shelf' : kind?.startsWith('trash') ? 'pullOut' : kind === 'narrow' ? 'narrow' : kind === 'blind' || kind === 'blindout' ? 'blindTray' : kind?.startsWith('dividers') ? 'dividers' : 'tray', inside.organizers);
@@ -134,8 +135,12 @@ void store.load().then(async () => {
           // `dividers:20w12`: 20" from the left side, 12" wide.
           if (Number(wide) > 0) organizer.width = { mm: Number(wide) * 25.4, unit: 'in' };
         } else if (Number(up) > 0) organizer.up = { mm: Number(up) * 25.4, unit: 'in' };
+        if ((organizer.kind === 'tray' || organizer.kind === 'shelf' || organizer.kind === 'sideTrays') && Number(back) > 0) organizer.setBack = { mm: Number(back) * 25.4, unit: 'in' };
         inside.organizers.push(organizer);
       }
+      // &trayfront=scoop: the trays' fronts as high as their sides, with a scooped hand-hold (`low`: lower than the sides).
+      const trayFront = new URLSearchParams(location.search).get('trayfront');
+      if (trayFront === 'scoop' || trayFront === 'low') inside.trayFront = trayFront;
       opened.adjustableShelves = 0;
     }
     // &racks=2 (or 2x4: how many on each door, and how deep in inches) puts racks on the inside of its doors.
@@ -161,12 +166,16 @@ void store.load().then(async () => {
     const fingers = (new URLSearchParams(location.search).get('fingers') ?? '').split('x').map(Number);
     // &falsefront=1 (or `tilt`, `tilt:3` with its tray's depth in inches) makes the drawer over the doors a false front.
     const falseAsked = new URLSearchParams(location.search).get('falsefront');
+    // Its trays' corners and fingers go by the same two words: a cabinet with doors only has no drawer to carry them.
+    if (opened?.inside && (box === 'rabbet' || box === 'pocketScrews' || box === 'tabs')) opened.inside.trayJoint = box;
+    if (opened?.inside && (fingers.length === 2 || fingers.length === 3) && fingers.every((v) => v > 0)) opened.inside.fingers = { length: { mm: fingers[0]! * 25.4, unit: 'in' }, between: { mm: fingers[1]! * 25.4, unit: 'in' }, ...(fingers[2] ? { end: { mm: fingers[2] * 25.4, unit: 'in' } } : {}) };
     for (const d of store.project ? designsOf(store.project) : []) {
       if (d.template !== 'drawer') continue;
       if (falseAsked === 'none') delete d.falseFront;
       else if (falseAsked) d.falseFront = falseAsked.startsWith('tilt') ? { tiltOut: { depth: { mm: (Number(falseAsked.split(':')[1]) || 2.5) * 25.4, unit: 'in' } } } : {};
       if (box === 'rabbet' || box === 'pocketScrews' || box === 'tabs') d.box.cornerJoint = box;
-      if (fingers.length === 2 && fingers.every((v) => v > 0)) d.box.fingers = { length: { mm: fingers[0]! * 25.4, unit: 'in' }, between: { mm: fingers[1]! * 25.4, unit: 'in' } };
+      // (A third number, `0.5x0.5x0.5`: the least left at the top and the bottom.)
+      if ((fingers.length === 2 || fingers.length === 3) && fingers.every((v) => v > 0)) d.box.fingers = { length: { mm: fingers[0]! * 25.4, unit: 'in' }, between: { mm: fingers[1]! * 25.4, unit: 'in' }, ...(fingers[2] ? { end: { mm: fingers[2] * 25.4, unit: 'in' } } : {}) };
       if (mount === 'strips' || mount === 'rearBrackets') d.slide.faceFrameMount = mount;
       // &slide=euro: its drawers on bottom-mount roller slides (`generic`: on the generic side-mount one).
       if (slideAsked === 'euro' || slideAsked === 'generic') {

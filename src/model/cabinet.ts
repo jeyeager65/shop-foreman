@@ -10,6 +10,7 @@
 import type { ExistingDoors, InsideFinish } from './project';
 import type { ConstructionStyle, Id } from './project';
 import type { Vec3 } from './parts';
+import type { BoxCornerJoint } from './design';
 import type { Length, Mm } from './units';
 
 /**
@@ -375,10 +376,13 @@ export interface Room {
 /**
  * The size of a joint's tabs, adjustable mostly for drawers: how long each is along
  * the joint, and the most between two. Left out: 2" tabs no more than 6" apart (`TAB`, `src/design/tabs.ts`).
+ * `end`: the least left at each end of the joint, before the first tab and after the last (the top and the bottom
+ * of a box's corner). Left out: half of what is between two, as it comes.
  */
 export interface TabSize {
   length?: Length;
   between?: Length;
+  end?: Length;
 }
 
 export interface RoomLook {
@@ -524,6 +528,12 @@ export interface Organizer {
    */
   slides?: 'bottom';
   /**
+   * A tray from side to side, a shelf, or a shelf with side trays (the shelf, its cleats and what stands on it,
+   * all together): how far behind the other trays its front stands, so what is at the front of the tray under it
+   * can be reached with neither pulled out. A tray's slides are that much shorter. Left out: in line.
+   */
+  setBack?: Length;
+  /**
    * A blind corner tray only: once it has come across the cabinet it also comes forward,
    * out of the door opening. It rides on a platform: the platform on the sideways slides, the tray on a second
    * pair on the platform. For a tray up in the blind half, where nothing stands high in front of the door.
@@ -535,7 +545,10 @@ export interface Organizer {
   bins?: { width: Length; depth: Length; height: Length; count: number };
   /** A pull-out's or the dividers' place: the left edge from the inside of the cabinet's left side. Left out: as far left as the door opening lets it. */
   fromLeft?: Length;
-  /** A narrow pull-out's tray, outside; or how wide the dividers' rack is (left out: the cabinet's inside width). */
+  /**
+   * A narrow pull-out's tray, outside; or how wide the dividers' rack is (left out: the cabinet's inside width); or
+   * a tray on bottom-mount slides, outside (left out: as wide as a tray on slides at its sides).
+   */
   width?: Length;
   /** The dividers: how many boards (the two at the ends counted), and how tall the rack is. */
   count?: number;
@@ -556,6 +569,15 @@ export interface CabinetInside {
    * cabinet's floor, touching no side. Left out: the frame in an existing cabinet, strips in one made here.
    */
   mounting?: 'strips' | 'frame';
+  /**
+   * The front wall of every tray: `low`, lower than the sides, which are housed for it only as high as it is;
+   * `scoop`, as high as the sides with a hand-hold scooped out of its top edge. Left out: low.
+   */
+  trayFront?: 'low' | 'scoop';
+  /** How the corners of every tray are joined. Left out: as the project's drawer boxes are. */
+  trayJoint?: BoxCornerJoint;
+  /** With finger joints: the size of the trays' fingers. Left out: the project's drawer boxes', else the usual. */
+  fingers?: TabSize;
   /** Racks on the inside of its doors. Left out: none. */
   doorRacks?: DoorRacks;
   /**
