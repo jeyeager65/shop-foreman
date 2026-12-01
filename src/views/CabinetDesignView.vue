@@ -579,6 +579,13 @@ function setBlindForward(o: Organizer, on: boolean) {
   else delete o.forward;
 }
 /** The trays' corner joint: the cabinet's own, or the project's drawer boxes'. */
+/** How far down the trays' fronts go: an empty field is the usual. */
+function setTrayFrontDrop(value: Length | null) {
+  const inside = cabinet.value.inside;
+  if (!inside) return;
+  if (value && value.mm > 0) inside.trayFrontDrop = value;
+  else delete inside.trayFrontDrop;
+}
 function setTrayJoint(value: string) {
   const inside = cabinet.value.inside;
   if (!inside) return;
@@ -2702,6 +2709,16 @@ function notes(part: Part): string[] {
             class="mt-4"
             data-test="tray-front"
             @update:model-value="cabinet.inside.trayFront = $event"
+          />
+          <LengthField
+            v-if="cabinet.inside.organizers.some((o) => o.kind !== 'shelf' && o.kind !== 'dividers')"
+            :model-value="cabinet.inside.trayFrontDrop ?? null"
+            :label="cabinet.inside.trayFront === 'scoop' ? 'How far down the scoop goes' : 'How much lower than the sides'"
+            optional
+            :placeholder-mm="1.25 * 25.4"
+            class="mt-4"
+            data-test="tray-front-drop"
+            @update:model-value="setTrayFrontDrop($event)"
           />
           <v-select
             v-if="cabinet.inside.organizers.some((o) => o.kind !== 'shelf' && o.kind !== 'dividers')"

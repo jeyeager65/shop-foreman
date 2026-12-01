@@ -54,11 +54,36 @@ describe("a tray's front", () => {
     expect(side.features.some((f) => f.id === 'box-housing-front')).toBe(false);
   });
 
-  it('too narrow for a scoop, it is made low', () => {
-    const parts = cabinetWith({ organizers: [{ id: 'narrow', kind: 'narrow', width: len('6"'), wall: len('8"') }], trayFront: 'scoop' }).parts();
-    const front = named(parts, '/sink-narrow/tray-front');
-    expect(front.shaped).toBeUndefined();
-    expect(front.size.height).toBeLessThan(named(parts, '/sink-narrow/tray-back').size.height);
+  it('how far down is one measure for both: a low front that much lower, a scoop that deep', () => {
+    const front = (trayFront: 'low' | 'scoop', drop?: string) => named(cabinetWith({ organizers: [bottom], trayFront, ...(drop ? { trayFrontDrop: len(drop) } : {}) }).parts(), '/tray-front');
+    expect(front('low', '2"').size.height).toBeCloseTo(TRAY_WALL - 2 * MM_PER_INCH, 6);
+    const scooped = front('scoop', '2"');
+    const ys = (scooped.features[0] as Extract<Feature, { kind: 'cutout' }>).outline.filter((p) => p.y > 1).map((p) => p.y);
+    expect(scooped.size.height - Math.min(...ys)).toBeCloseTo(2 * MM_PER_INCH, 6);
+    // Asked too much, a front keeps 1/2" over its bottom's groove.
+    const least = front('low', '6"');
+    expect(least.size.height).toBeGreaterThan(MM_PER_INCH);
+    expect(least.size.height).toBeLessThan(TRAY_WALL - 2 * MM_PER_INCH);
+  });
+
+  it('a narrow tray has one too, down to the narrowest made, with narrower shoulders', () => {
+    for (const width of ['6"', '4"']) {
+      const parts = cabinetWith({ organizers: [{ id: 'narrow', kind: 'narrow', width: len(width), wall: len('8"') }], trayFront: 'scoop' }).parts();
+      const [front, back] = [named(parts, '/sink-narrow/tray-front'), named(parts, '/sink-narrow/tray-back')];
+      expect(front.shaped).toBe(true);
+      expect(front.size.height).toBe(back.size.height);
+      const outline = (front.features[0] as Extract<Feature, { kind: 'cutout' }>).outline;
+      const dip = outline.filter((p) => p.y < front.size.height - 0.01 && p.y > 0.01);
+      // It keeps a flat at its bottom, an inch or more, and is no deeper than that leaves room for.
+      const deep = front.size.height - Math.min(...dip.map((p) => p.y));
+      const flat = dip.filter((p) => Math.abs(front.size.height - p.y - deep) < 1e-6).map((p) => p.x);
+      expect(Math.max(...flat) - Math.min(...flat)).toBeGreaterThanOrEqual(MM_PER_INCH - 1e-6);
+      expect(deep).toBeGreaterThan(5);
+      expect(deep).toBeLessThanOrEqual(TRAY_WALL - TRAY_FRONT + 1e-6);
+      // At least 1/2" of its top edge is whole at each end, beyond what is in the sides' rabbets.
+      expect(Math.min(...dip.map((p) => p.x))).toBeGreaterThanOrEqual(MM_PER_INCH / 2 + MM_PER_INCH / 4 - 1e-6);
+      expect(Math.max(...dip.map((p) => p.x))).toBeLessThanOrEqual(front.size.width - (MM_PER_INCH / 2 + MM_PER_INCH / 4) + 1e-6);
+    }
   });
 });
 

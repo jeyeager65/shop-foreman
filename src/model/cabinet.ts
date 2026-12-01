@@ -574,6 +574,12 @@ export interface CabinetInside {
    * `scoop`, as high as the sides with a hand-hold scooped out of its top edge. Left out: low.
    */
   trayFront?: 'low' | 'scoop';
+  /**
+   * How far below the sides' top a low front's top is, and how far down a scooped front's hand-hold goes: one
+   * measure for both. Left out: 1-1/4". A front keeps enough of itself over the bottom's groove whatever is asked,
+   * and a narrow front's scoop is shallower where it must be to keep a flat at its bottom.
+   */
+  trayFrontDrop?: Length;
   /** How the corners of every tray are joined. Left out: as the project's drawer boxes are. */
   trayJoint?: BoxCornerJoint;
   /** With finger joints: the size of the trays' fingers. Left out: the project's drawer boxes', else the usual. */

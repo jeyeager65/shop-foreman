@@ -139,8 +139,10 @@ void store.load().then(async () => {
         inside.organizers.push(organizer);
       }
       // &trayfront=scoop: the trays' fronts as high as their sides, with a scooped hand-hold (`low`: lower than the sides).
-      const trayFront = new URLSearchParams(location.search).get('trayfront');
+      // (`scoop:2`: that many inches down, the scoop or the low front.)
+      const [trayFront, drop] = (new URLSearchParams(location.search).get('trayfront') ?? '').split(':');
       if (trayFront === 'scoop' || trayFront === 'low') inside.trayFront = trayFront;
+      if (Number(drop) > 0) inside.trayFrontDrop = { mm: Number(drop) * 25.4, unit: 'in' };
       opened.adjustableShelves = 0;
     }
     // &racks=2 (or 2x4: how many on each door, and how deep in inches) puts racks on the inside of its doors.

@@ -43,9 +43,20 @@ export const PULLOUT_SETBACK: Mm = MM_PER_INCH;
 export const TRAY_WALL: Mm = 3.5 * MM_PER_INCH;
 /** The height of a tray's front wall: lower, to see and reach in. Tune me. */
 export const TRAY_FRONT: Mm = 2.25 * MM_PER_INCH;
-/** A scooped front: the least of its top edge left at each end, and the narrowest scoop worth cutting (a narrower front is a low one). Tune me. */
+/**
+ * A scooped front: what is left of its top edge at each end (on a narrow front a sixth of what is between the
+ * sides, never less than `SCOOP_SHOULDER_LEAST`), and the narrowest scoop worth cutting (the narrowest tray made
+ * has room for one). Tune me.
+ */
 export const SCOOP_SHOULDER: Mm = 2 * MM_PER_INCH;
-export const SCOOP_LEAST: Mm = 3 * MM_PER_INCH;
+export const SCOOP_SHOULDER_LEAST: Mm = MM_PER_INCH / 2;
+export const SCOOP_LEAST: Mm = 1.5 * MM_PER_INCH;
+/** The flat at the bottom of a scoop: a third of the scoop's width, never less than this. Tune me. */
+export const SCOOP_FLAT: Mm = MM_PER_INCH;
+/** What a front keeps over the bottom's groove, however much lower than the sides it is asked to be. Tune me. */
+export const FRONT_OVER_GROOVE: Mm = MM_PER_INCH / 2;
+/** The tightest curve a scoop's edge may have: one a 1/4" bit follows with room to spare. */
+const SCOOP_RADIUS: Mm = 4;
 /** How far behind the tray under it a tray added over one starts, to reach into the lower one. Tune me. */
 export const TRAY_SET_BACK: Mm = 5 * MM_PER_INCH;
 /** The least wall left beside a recess or over the bottom's groove. */
@@ -531,15 +542,25 @@ function underSinkInBox(cabinet: CabinetDesign, materials: Material[], hardware:
     return [...pocketRow('box-pocket-x0', face, 'x0', at), ...pocketRow('box-pocket-x1', face, 'x1', at)];
   };
   /**
-   * The hand-hold scooped out of the top edge of a front `across` wide and `h` high: its points from right to left,
-   * down to where a low front's top would be and back up in an easy curve the bit can follow. None for a front
-   * too narrow for one: that one is made low.
+   * How far below the top of walls `high` high a low front's top is, and how far down a scoop goes: what the
+   * cabinet says, or the usual, less where the front would be left too little over the groove of its bottom.
    */
-  const scoop = (across: Mm, h: Mm): Point[] => {
-    const deep = TRAY_WALL - TRAY_FRONT;
-    const wide = across - 2 * (reach + SCOOP_SHOULDER);
+  const frontDrop = (high: Mm, tFloor: Mm): Mm => Math.max(0, Math.min(sink.trayFrontDrop?.mm ?? TRAY_WALL - TRAY_FRONT, high - (BOX_GROOVE_UP + tFloor + FRONT_OVER_GROOVE)));
+  /**
+   * The hand-hold scooped out of the top edge of a front `across` wide and `h` high: its points from right to left,
+   * down to where a low front's top would be, along a flat, and back up in an easy curve the bit can follow. A
+   * narrow front has narrower shoulders and keeps its flat: its scoop is shallower, no deeper than its curve is
+   * long. None for a front too narrow for any: that one is made low.
+   */
+  const scoop = (across: Mm, h: Mm, tFloor: Mm): Point[] => {
+    const shoulder = Math.min(SCOOP_SHOULDER, Math.max(SCOOP_SHOULDER_LEAST, (across - 2 * reach) / 6));
+    const wide = across - 2 * (reach + shoulder);
     if (sink.trayFront !== 'scoop' || wide < SCOOP_LEAST) return [];
-    const run = Math.min(1.5 * deep, wide / 2);
+    const full = frontDrop(h, tFloor);
+    const run = Math.min(1.5 * full, (wide - Math.max(SCOOP_FLAT, wide / 3)) / 2);
+    // (The curve is tightest at its top and its bottom: a radius of 2 (run / pi)^2 / deep.)
+    const deep = Math.min(full, run, (2 * (run / Math.PI) ** 2) / SCOOP_RADIUS);
+    if (deep < 1) return [];
     const steps = 12;
     const ease = (u: number) => (deep * (1 - Math.cos(Math.PI * u))) / 2;
     const [xl, xr] = [(across - wide) / 2, (across + wide) / 2];
@@ -616,8 +637,8 @@ function underSinkInBox(cabinet: CabinetDesign, materials: Material[], hardware:
     const groove = (run: Mm): Feature => ({ id: 'box-groove', kind: 'dado', face: 'A', outline: rect(0, BOX_GROOVE_UP, run, BOX_GROOVE_UP + tFloor), depth: BOX_GROOVE_DEPTH });
     const across = inside + 2 * reach;
     // The front wall is lower than the sides, or as high with a hand-hold scooped out of its top edge.
-    const hold = scoop(across, high);
-    const frontHigh = hold.length ? high : high - (TRAY_WALL - TRAY_FRONT);
+    const hold = scoop(across, high, tFloor);
+    const frontHigh = hold.length ? high : high - frontDrop(high, tFloor);
     // Round a notch the back is in pieces, butted and pinned: only rabbets take them at the sides.
     const backEnd = (from: Mm) => (notch && joint !== 'rabbet' ? [] : sideEnd('back', from, high, high, tFloor));
     /** How far the pieces of a back round a notch reach into the sides. */
@@ -952,8 +973,8 @@ function underSinkInBox(cabinet: CabinetDesign, materials: Material[], hardware:
       const side = { width: long, height: high, thickness: t };
       const inside = wide - 2 * t;
       const full = inside + 2 * reach;
-      const hold = scoop(full, high);
-      const frontHigh = hold.length ? high : high - (TRAY_WALL - TRAY_FRONT);
+      const hold = scoop(full, high, tBottom);
+      const frontHigh = hold.length ? high : high - frontDrop(high, tBottom);
       const into = BOX_GROOVE_DEPTH - BOX_BOTTOM_PLAY / 2;
       add(`${key}/${ids.left[0]}`, `${l.name}, ${ids.left[1]}`, 'pullOut', boxId, side, { origin: on(t, 0), xAxis: toBack, yAxis: UP }, [sideGroove(long, tBottom), ...sideEnd('front', 0, frontHigh, high, tBottom), ...sideEnd('back', long - t, high, high, tBottom)]);
       add(`${key}/${ids.right[0]}`, `${l.name}, ${ids.right[1]}`, 'pullOut', boxId, side, { origin: on(wide - t, -long), xAxis: f, yAxis: UP }, [sideGroove(long, tBottom), ...sideEnd('back', 0, high, high, tBottom), ...sideEnd('front', long - t, frontHigh, high, tBottom)]);
